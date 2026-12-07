@@ -504,11 +504,8 @@ impl<'a> Ctx<'a> {
         let (start, el_start) = (self.lines.len(), self.elements.len());
         self.walk_children(i);
         self.flush();
-        let seg: Vec<String> = self.lines.drain(start..).collect();
-        let seg_y: Vec<f64> = self.line_y.drain(start..).collect();
-        let seg_n: Vec<usize> = self.line_node.drain(start..).collect();
-        let seg_s: Vec<usize> = self.line_serial.drain(start..).collect();
-        let chars: usize = seg.iter().map(|l| l.len()).sum();
+        let seg: Vec<Line> = self.lines.drain(start..).collect();
+        let chars: usize = seg.iter().map(|l| l.text.len()).sum();
         let (mut links, mut buttons, mut inputs) = (0, 0, 0);
         for e in &self.elements[el_start..] {
             match e.kind {
@@ -519,9 +516,6 @@ impl<'a> Ctx<'a> {
         }
         if chars < 300 && links + buttons + inputs < 6 {
             self.lines.extend(seg); // small: keep inline
-            self.line_y.extend(seg_y);
-            self.line_node.extend(seg_n);
-            self.line_serial.extend(seg_s);
             return;
         }
         let kind = if role.is_empty() { name } else { role };
@@ -535,14 +529,12 @@ impl<'a> Ctx<'a> {
         if buttons > 0 { parts.push(format!("{buttons} buttons")) }
         if inputs > 0 { parts.push(format!("{inputs} inputs")) }
         let lab = if label.is_empty() { String::new() } else { format!(" {label:?}") };
-        self.lines.push(format!("[+ {kind}{lab}: {} - expand region {id}]", parts.join(", ")));
-        self.line_y.push(seg_y.first().copied().unwrap_or(self.last_y));
-        self.line_node.push(i);
-        self.line_serial.push(usize::MAX);
-        for s in seg_s {
-            self.hidden_in.insert(s, id);
+        let y = seg.first().map_or(self.last_y, |l| l.y);
+        self.lines.push(Line { text: format!("[+ {kind}{lab}: {} - expand region {id}]", parts.join(", ")), y, y2: y, fixed: false, node: i, serial: usize::MAX });
+        for l in &seg {
+            self.hidden_in.insert(l.serial, id);
         }
-        self.regions.push(Region { id, kind: kind.to_string(), label, lines: seg });
+        self.regions.push(Region { id, kind: kind.to_string(), label, lines: seg.into_iter().map(|l| l.text).collect() });
     }
 
     /// iframe / canvas / plugin content is not in this document's text: say it is there instead of

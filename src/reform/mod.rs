@@ -17,7 +17,9 @@ mod tabulate;
 mod fold;
 
 pub use snapshot::*;
+use fold::*;
 use labels::*;
+use lines::*;
 use tabulate::*;
 use tree::*;
 
@@ -78,20 +80,14 @@ pub fn reform(snap: &Snapshot) -> Option<Reformed> {
 }
 
 struct Ctx<'a> {
-    st: &'a [String],
-    n: &'a Nodes,
-    /// node index -> layout index (-1 = no layout box)
-    lay: Vec<i32>,
-    layout: &'a Layout,
-    first_child: Vec<i32>,
-    next_sib: Vec<i32>,
+    t: Tree<'a>,
     clickable: Vec<bool>,
     doc: &'a Doc,
     // output state
-    lines: Vec<String>,
-    line_y: Vec<f64>,
-    /// DOM node each line started at (parallel to `lines`)
-    line_node: Vec<usize>,
+    /// the page's lines in order; regions are collapsed to placeholders
+    lines: Vec<Line>,
+    /// every line, nothing collapsed: what a viewport shows
+    view: Vec<Line>,
     node_now: usize,
     /// >0 while inside a table row
     in_row: usize,
@@ -100,14 +96,6 @@ struct Ctx<'a> {
     ad_roots: std::collections::HashSet<usize>,
     ad_pending: bool,
     cur_node: usize,
-    view_lines: Vec<String>,
-    view_y: Vec<f64>,
-    view_fixed: Vec<bool>,
-    view_y2: Vec<f64>,
-    view_serial: Vec<usize>,
-    line_serial: Vec<usize>,
-    /// serials of the lines merged into a table row, by the serial of the row's first line
-    row_extra: HashMap<usize, Vec<usize>>,
     hidden_in: HashMap<usize, u32>,
     next_serial: usize,
     cur_y2: f64,
@@ -153,23 +141,9 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc) -> Self {
-        let n = &doc.nodes;
+        let t = Tree::new(snap, doc);
+        let n = t.n;
         let len = n.node_type.len();
-        let mut lay = vec![-1i32; len];
-        for (li, &ni) in doc.layout.node_index.iter().enumerate() {
-            if let Some(slot) = lay.get_mut(ni as usize) {
-                *slot = li as i32;
-            }
-        }
-        let mut first_child = vec![-1i32; len];
-        let mut next_sib = vec![-1i32; len];
-        for i in (0..len).rev() {
-            let p = n.parent_index.get(i).copied().unwrap_or(-1);
-            if p >= 0 {
-                next_sib[i] = first_child[p as usize];
-                first_child[p as usize] = i as i32;
-            }
-        }
         let mut clickable = vec![false; len];
         if let Some(c) = &n.is_clickable {
             for &i in &c.index {
@@ -179,30 +153,17 @@ impl<'a> Ctx<'a> {
             }
         }
         Self {
-            st: &snap.strings,
-            n,
-            lay,
-            layout: &doc.layout,
-            first_child,
-            next_sib,
+            t,
             clickable,
             doc,
             lines: Vec::new(),
-            line_y: Vec::new(),
-            line_node: Vec::new(),
+            view: Vec::new(),
             node_now: 0,
             in_row: 0,
             in_editable: 0,
             ad_roots: Default::default(),
             ad_pending: false,
             cur_node: 0,
-            view_lines: Vec::new(),
-            view_y: Vec::new(),
-            view_fixed: Vec::new(),
-            view_y2: Vec::new(),
-            view_serial: Vec::new(),
-            line_serial: Vec::new(),
-            row_extra: HashMap::new(),
             hidden_in: HashMap::new(),
             next_serial: 0,
             cur_y2: 0.0,
@@ -250,11 +211,39 @@ impl<'a> Ctx<'a> {
         self.flush();
         let title = self.s(self.doc.title).to_string();
         let url = self.s(self.doc.document_url).to_string();
-        let text = self.lines.join("\n");
+        let text = join_text(&self.lines);
         let challenge = self.detect_challenge(&title, &url, &text);
-        self.tabulate();
-        self.fold_lists();
-        let text = self.lines.join("\n");
-        Reformed { title, url, text, lines: self.lines, line_y: self.line_y, view_lines: self.view_lines, view_y: self.view_y, view_fixed: self.view_fixed, view_y2: self.view_y2, view_serial: self.view_serial, hidden_in: self.hidden_in, regions: self.regions, challenge, has_password: self.has_password, elements: self.elements, node_count }
+        // post-passes: pure functions of the lines and the tree
+        let rows = tabulate(std::mem::take(&mut self.lines), &self.t);
+        let folded = fold_lists(rows.lines, &self.t, &rows.extra, self.regions.len() as u32 + 1);
+        self.regions.extend(folded.regions);
+        self.hidden_in.extend(folded.hidden_in);
+        let view = tabulate(std::mem::take(&mut self.view), &self.t).lines;
+        let text = join_text(&folded.lines);
+        Reformed {
+            title,
+            url,
+            text,
+            line_y: folded.lines.iter().map(|l| l.y).collect(),
+            lines: folded.lines.into_iter().map(|l| l.text).collect(),
+            view_y: view.iter().map(|l| l.y).collect(),
+            view_y2: view.iter().map(|l| l.y2).collect(),
+            view_fixed: view.iter().map(|l| l.fixed).collect(),
+            view_serial: view.iter().map(|l| l.serial).collect(),
+            view_lines: view.into_iter().map(|l| l.text).collect(),
+            hidden_in: self.hidden_in,
+            regions: self.regions,
+            challenge,
+            has_password: self.has_password,
+            elements: self.elements,
+            node_count,
+        }
+    }
+}
+
+impl<'a> std::ops::Deref for Ctx<'a> {
+    type Target = Tree<'a>;
+    fn deref(&self) -> &Tree<'a> {
+        &self.t
     }
 }

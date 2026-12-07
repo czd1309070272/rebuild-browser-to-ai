@@ -30,7 +30,39 @@ pub(super) fn is_block(name: &str) -> bool {
     )
 }
 
-impl<'a> Ctx<'a> {
+/// The DOM snapshot with the lookups every pass needs. Read-only; knows nothing about output.
+pub(super) struct Tree<'a> {
+    pub(super) st: &'a [String],
+    pub(super) n: &'a Nodes,
+    /// node index -> layout index (-1 = no layout box)
+    pub(super) lay: Vec<i32>,
+    pub(super) layout: &'a Layout,
+    pub(super) first_child: Vec<i32>,
+    pub(super) next_sib: Vec<i32>,
+}
+
+impl<'a> Tree<'a> {
+    pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc) -> Self {
+        let n = &doc.nodes;
+        let len = n.node_type.len();
+        let mut lay = vec![-1i32; len];
+        for (li, &ni) in doc.layout.node_index.iter().enumerate() {
+            if let Some(slot) = lay.get_mut(ni as usize) {
+                *slot = li as i32;
+            }
+        }
+        let mut first_child = vec![-1i32; len];
+        let mut next_sib = vec![-1i32; len];
+        for i in (0..len).rev() {
+            let p = n.parent_index.get(i).copied().unwrap_or(-1);
+            if p >= 0 {
+                next_sib[i] = first_child[p as usize];
+                first_child[p as usize] = i as i32;
+            }
+        }
+        Self { st: &snap.strings, n, lay, layout: &doc.layout, first_child, next_sib }
+    }
+
     pub(super) fn is_ancestor(&self, a: usize, mut i: usize) -> bool {
         while let Some(&p) = self.n.parent_index.get(i) {
             if p < 0 {

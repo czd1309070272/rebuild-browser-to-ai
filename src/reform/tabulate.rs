@@ -1,4 +1,5 @@
 //! Post-pass: repeated same-shaped cards become one table row each.
+//! A pure function of the lines and the DOM tree; it knows nothing about how lines were made.
 
 use super::*;
 
@@ -40,129 +41,137 @@ pub(super) fn has_action(line: &str) -> bool {
     false
 }
 
-impl<'a> Ctx<'a> {
-    pub(super) fn tabulate(&mut self) {
-        if self.lines.len() < ROW_MIN * 2 {
-            return;
-        }
-        let (sigs, count) = self.sig_counts();
-        let is_member = |i: usize| {
-            self.n.node_type[i] == 1 && count.get(&(self.n.parent_index[i], sigs[i])).copied().unwrap_or(0) >= ROW_MIN
-        };
-        // for each line: the group-member ancestors it sits under, innermost first
-        let chains: Vec<Vec<usize>> = self
-            .line_node
-            .iter()
-            .zip(&self.lines)
-            .map(|(&n, l)| {
-                let t = l.trim_start();
-                let mut v = Vec::new();
-                // (a heading inside a card is the card's title; the size limits keep section
-                // headings with their long bodies from being squeezed into one row)
-                if t.starts_with("[+ ") || t.starts_with('↳') {
-                    return v;
-                }
-                let mut a = n as i64;
-                for _ in 0..16 {
-                    if a < 0 {
-                        break;
-                    }
-                    if is_member(a as usize) {
-                        v.push(a as usize);
-                    }
-                    a = self.n.parent_index[a as usize];
-                }
-                v
-            })
-            .collect();
-        // size of every candidate card
-        let mut stats: HashMap<usize, (usize, usize)> = HashMap::new();
-        for (c, l) in chains.iter().zip(&self.lines) {
-            let n = l.chars().count();
-            for &m in c {
-                let e = stats.entry(m).or_default();
-                e.0 += 1;
-                e.1 += n;
-            }
-        }
-        // each line belongs to the outermost card that is still small enough to be a row
-        let tags: Vec<Option<(usize, (i64, u64))>> = chains
-            .iter()
-            .map(|c| {
-                c.iter().rev().find_map(|&m| {
-                    let (lines, chars) = stats[&m];
-                    ((2..=ROW_MAX_LINES).contains(&lines) && chars <= ROW_MAX_CHARS)
-                        .then(|| (m, (self.n.parent_index[m], sigs[m])))
-                })
-            })
-            .collect();
+/// Rows made from the lines, and which serials were merged into which row.
+pub(super) struct Rows {
+    pub lines: Vec<Line>,
+    /// serials merged into a row, keyed by the serial of the row's first line
+    pub extra: HashMap<usize, Vec<usize>>,
+}
 
-        let lines = std::mem::take(&mut self.lines);
-        let ys = std::mem::take(&mut self.line_y);
-        let nodes = std::mem::take(&mut self.line_node);
-        let sers = std::mem::take(&mut self.line_serial);
-        let mut i = 0;
-        while i < lines.len() {
-            let mut j = i;
-            let mut starts: Vec<usize> = Vec::new(); // first line of each card in the run
-            if let Some((_, key)) = tags[i] {
-                while j < lines.len() && tags[j].is_some_and(|(_, k)| k == key) {
-                    if j == i || tags[j].unwrap().0 != tags[j - 1].unwrap().0 {
-                        starts.push(j);
-                    }
-                    j += 1;
+pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
+    let mut extra: HashMap<usize, Vec<usize>> = HashMap::new();
+    if lines.len() < ROW_MIN * 2 {
+        return Rows { lines, extra };
+    }
+    let (sigs, count) = t.sig_counts();
+    let is_member = |i: usize| {
+        t.n.node_type[i] == 1 && count.get(&(t.n.parent_index[i], sigs[i])).copied().unwrap_or(0) >= ROW_MIN
+    };
+    // for each line: the group-member ancestors it sits under, innermost first
+    let chains: Vec<Vec<usize>> = lines
+        .iter()
+        .map(|l| {
+            let tx = l.text.trim_start();
+            let mut v = Vec::new();
+            // (a heading inside a card is the card's title; the size limits keep section
+            // headings with their long bodies from being squeezed into one row)
+            if tx.starts_with("[+ ") || tx.starts_with('↳') {
+                return v;
+            }
+            let mut a = l.node as i64;
+            for _ in 0..16 {
+                if a < 0 {
+                    break;
                 }
-            }
-            if starts.len() < ROW_MIN {
-                // not a run of rows: keep the first line, retry from the next
-                self.lines.push(lines[i].clone());
-                self.line_y.push(ys[i]);
-                self.line_node.push(nodes[i]);
-                self.line_serial.push(sers[i]);
-                i += 1;
-                continue;
-            }
-            let mut bounds = starts.clone();
-            bounds.push(j);
-            let mut rows: Vec<Vec<&str>> = (0..starts.len())
-                .map(|r| lines[bounds[r]..bounds[r + 1]].iter().map(|l| cell_text(l)).collect())
-                .collect();
-            // cells that are the same in every row and hold no element are said once
-            let mut same: Vec<String> = Vec::new();
-            let cols = rows[0].len();
-            if cols >= 3 && rows.iter().all(|r| r.len() == cols) {
-                let keep: Vec<bool> = (0..cols)
-                    .map(|c| {
-                        let v = rows[0][c];
-                        !(v.chars().count() <= CONST_CELL_MAX && !v.contains('[') && rows.iter().all(|r| r[c] == v))
-                    })
-                    .collect();
-                if keep.iter().any(|&k| k) && keep.iter().any(|&k| !k) {
-                    same = (0..cols).filter(|&c| !keep[c]).map(|c| rows[0][c].to_string()).collect();
-                    for r in rows.iter_mut() {
-                        *r = r.iter().enumerate().filter(|(c, _)| keep[*c]).map(|(_, v)| *v).collect();
-                    }
+                if is_member(a as usize) {
+                    v.push(a as usize);
                 }
+                a = t.n.parent_index[a as usize];
             }
-            if !same.is_empty() {
-                self.lines.push(format!("[{} rows; same in every row: {}]", rows.len(), same.join(", ")));
-                self.line_y.push(ys[i]);
-                self.line_node.push(nodes[i]);
-                self.line_serial.push(usize::MAX);
-            }
-            for (r, cells) in rows.iter().enumerate() {
-                let (a, b) = (bounds[r], bounds[r + 1]);
-                self.lines.push(cells.join(CELL_SEP));
-                self.line_y.push(ys[a]);
-                self.line_node.push(nodes[a]);
-                self.line_serial.push(sers[a]);
-                let extra: Vec<usize> = sers[a + 1..b].iter().copied().filter(|&s| s != usize::MAX).collect();
-                if !extra.is_empty() && sers[a] != usize::MAX {
-                    self.row_extra.insert(sers[a], extra);
-                }
-            }
-            i = j;
+            v
+        })
+        .collect();
+    // size of every candidate card
+    let mut stats: HashMap<usize, (usize, usize)> = HashMap::new();
+    for (c, l) in chains.iter().zip(&lines) {
+        let n = l.text.chars().count();
+        for &m in c {
+            let e = stats.entry(m).or_default();
+            e.0 += 1;
+            e.1 += n;
         }
     }
+    // each line belongs to the outermost card that is still small enough to be a row
+    let tags: Vec<Option<(usize, (i64, u64))>> = chains
+        .iter()
+        .map(|c| {
+            c.iter().rev().find_map(|&m| {
+                let (n_lines, chars) = stats[&m];
+                ((2..=ROW_MAX_LINES).contains(&n_lines) && chars <= ROW_MAX_CHARS)
+                    .then(|| (m, (t.n.parent_index[m], sigs[m])))
+            })
+        })
+        .collect();
 
+    let mut out: Vec<Line> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while i < lines.len() {
+        let mut j = i;
+        let mut starts: Vec<usize> = Vec::new(); // first line of each card in the run
+        if let Some((_, key)) = tags[i] {
+            while j < lines.len() && tags[j].is_some_and(|(_, k)| k == key) {
+                if j == i || tags[j].unwrap().0 != tags[j - 1].unwrap().0 {
+                    starts.push(j);
+                }
+                j += 1;
+            }
+        }
+        if starts.len() < ROW_MIN {
+            // not a run of rows: keep the first line, retry from the next
+            out.push(lines[i].clone());
+            i += 1;
+            continue;
+        }
+        let mut bounds = starts.clone();
+        bounds.push(j);
+        let mut rows: Vec<Vec<&str>> = (0..starts.len())
+            .map(|r| lines[bounds[r]..bounds[r + 1]].iter().map(|l| cell_text(&l.text)).collect())
+            .collect();
+        // cells that are the same in every row and hold no element are said once
+        let mut same: Vec<String> = Vec::new();
+        let cols = rows[0].len();
+        if cols >= 3 && rows.iter().all(|r| r.len() == cols) {
+            let keep: Vec<bool> = (0..cols)
+                .map(|c| {
+                    let v = rows[0][c];
+                    !(v.chars().count() <= CONST_CELL_MAX && !v.contains('[') && rows.iter().all(|r| r[c] == v))
+                })
+                .collect();
+            if keep.iter().any(|&k| k) && keep.iter().any(|&k| !k) {
+                same = (0..cols).filter(|&c| !keep[c]).map(|c| rows[0][c].to_string()).collect();
+                for r in rows.iter_mut() {
+                    *r = r.iter().enumerate().filter(|(c, _)| keep[*c]).map(|(_, v)| *v).collect();
+                }
+            }
+        }
+        if !same.is_empty() {
+            let at = &lines[i];
+            out.push(Line {
+                text: format!("[{} rows; same in every row: {}]", rows.len(), same.join(", ")),
+                y: at.y,
+                y2: at.y,
+                fixed: at.fixed,
+                node: at.node,
+                serial: usize::MAX,
+            });
+        }
+        for (r, cells) in rows.iter().enumerate() {
+            let (a, b) = (bounds[r], bounds[r + 1]);
+            let first = &lines[a];
+            out.push(Line {
+                text: cells.join(CELL_SEP),
+                y: first.y,
+                y2: lines[a..b].iter().map(|l| l.y2).fold(first.y2, f64::max),
+                fixed: first.fixed,
+                node: first.node,
+                serial: first.serial,
+            });
+            let merged: Vec<usize> = lines[a + 1..b].iter().map(|l| l.serial).filter(|&s| s != usize::MAX).collect();
+            if !merged.is_empty() && first.serial != usize::MAX {
+                extra.insert(first.serial, merged);
+            }
+        }
+        i = j;
+    }
+    Rows { lines: out, extra }
 }

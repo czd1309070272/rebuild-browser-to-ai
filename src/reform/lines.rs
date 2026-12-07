@@ -2,6 +2,26 @@
 
 use super::*;
 
+/// One output line and where it came from. The post-passes (rows, folding) work on these alone.
+#[derive(Clone, Debug)]
+pub(super) struct Line {
+    pub text: String,
+    /// document y (px) of the top and bottom of the line
+    pub y: f64,
+    pub y2: f64,
+    /// comes from a position:fixed/sticky element (repeats on every screen)
+    pub fixed: bool,
+    /// DOM node the line started at
+    pub node: usize,
+    /// unique number; `usize::MAX` for lines made by a pass (placeholders)
+    pub serial: usize,
+}
+
+pub(super) fn join_text(lines: &[Line]) -> String {
+    lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
+")
+}
+
 impl<'a> Ctx<'a> {
     pub(super) fn flush(&mut self) {
         let indented;
@@ -17,7 +37,7 @@ impl<'a> Ctx<'a> {
         // comments in a row are both kept).
         let repeats_prev = t.chars().count() >= 8
             && !t.contains('[')
-            && self.lines.last().is_some_and(|prev| {
+            && self.lines.last().map(|l| l.text.as_str()).is_some_and(|prev| {
                 let norm = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
                 prev.contains('[') && norm(prev).contains(&norm(t))
             });
@@ -25,15 +45,9 @@ impl<'a> Ctx<'a> {
             let y = self.cur_y.unwrap_or(self.last_y);
             let serial = self.next_serial;
             self.next_serial += 1;
-            self.view_y2.push(self.cur_y2.max(y));
-            self.view_serial.push(serial);
-            self.line_serial.push(serial);
-            self.view_lines.push(t.to_string());
-            self.view_fixed.push(self.cur_fixed);
-            self.view_y.push(y);
-            self.lines.push(t.to_string());
-            self.line_y.push(y);
-            self.line_node.push(self.cur_node);
+            let line = Line { text: t.to_string(), y, y2: self.cur_y2.max(y), fixed: self.cur_fixed, node: self.cur_node, serial };
+            self.view.push(line.clone());
+            self.lines.push(line);
         }
         self.cur.clear();
         self.cur_y = None;
