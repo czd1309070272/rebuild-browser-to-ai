@@ -121,6 +121,22 @@ impl Session {
         if w < 1.0 || h < 1.0 {
             return None;
         }
+        // a lazy picture starts loading once it is scrolled into view: give it a moment
+        if let Ok(bid) = self.backend(id) {
+            for _ in 0..10 {
+                let done = self
+                    .call_on(bid, "function(){return this.tagName!=='IMG'||(this.complete&&this.naturalWidth>0)}", json!([]))
+                    .await
+                    .ok()
+                    .and_then(|v| v["result"]["value"].as_bool())
+                    .unwrap_or(true);
+                if done {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        }
+        let [x, y, w, h] = self.element_box(id).await.unwrap_or([x, y, w, h]);
         // the box is relative to the viewport; the capture clip is relative to the page
         let off = self.eval("[pageXOffset,pageYOffset]").await.ok()?;
         let (ox, oy) = (off[0].as_f64().unwrap_or(0.0), off[1].as_f64().unwrap_or(0.0));
