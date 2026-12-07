@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 mod dev;
 mod render;
 mod shot;
+mod steps;
 mod tools;
 
 use render::*;
@@ -63,11 +64,13 @@ pub async fn serve() -> Result<()> {
                 }
                 let t = Instant::now();
                 // no tool call may leave the AI waiting for ever, whatever the page does
-                let res = match tokio::time::timeout(CALL_CAP, call(&mut session, &name, &args)).await {
+                // (a batch keeps each of its steps to CALL_CAP itself, and the whole to its own limit)
+                let cap = if name == "steps" { steps::STEPS_CAP + Duration::from_secs(15) } else { CALL_CAP };
+                let res = match tokio::time::timeout(cap, call(&mut session, &name, &args)).await {
                     Ok(r) => r,
                     Err(_) => Err(anyhow!(
                         "{name} did not finish within {} s and was abandoned (the page may be frozen, blocked by a dialog, or never finishing loading). Call read to see what is on screen, or open the page again.",
-                        CALL_CAP.as_secs()
+                        cap.as_secs()
                     )),
                 };
                 let ms = t.elapsed().as_millis();
@@ -194,6 +197,14 @@ fn string_arg(args: &Value, k: &str) -> Result<String> {
 }
 
 async fn call(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
+    if name == "steps" {
+        return steps::run(session, args).await;
+    }
+    call_one(session, name, args).await
+}
+
+/// One tool call (`steps` runs several of these).
+async fn call_one(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
     let mut temp_note: Option<&str> = None;
     if session.is_none() {
         let mode = if std::env::var("AIB_HEADED").is_ok_and(|v| v == "1") { Mode::Visible } else { Mode::Headless };

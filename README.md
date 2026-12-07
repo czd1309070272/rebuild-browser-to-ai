@@ -80,6 +80,7 @@ cargo build --release
 | `check` | 仅 `AIB_DEV=1`。不看图的断言：对元素（`id`）查 `text`、`value`、`checked`、`visible`、`enabled`、`focused`、`valid`，对页面查 `url`、`title`、`has_text`、`no_text`。每条返回 PASS 或 FAIL，FAIL 带实际值 |
 | `inspect` | 仅 `AIB_DEV=1`。为什么点不了：元素的盒子、是否在视口内、`pointer-events` 等样式、是否被禁用、被哪个元素盖住，最后给结论 |
 | `wait_for` | 仅 `AIB_DEV=1`。等页面进入预期状态再继续：`has_text`、`no_text`、`url`、`title`、`target` + `until`、`quiet_ms`（文字这么久没变，流式回复结束了）、`network_idle`。多个条件须同时成立；返回 PASS 和用时，超时列出哪些没满足 |
+| `steps` | 仅 `AIB_DEV=1`。一次提交一串调用（每步 `{tool, …该工具的参数}`），按顺序执行，遇到失败（报错、`check` 的 FAIL、`wait_for` 的 TIMEOUT）就停，并说明在第几步、当时页面是什么样。最后一步给完整回复，前面每步只有一行。执行前先检查整个列表；最多 30 步、180 秒 |
 | `network` | 仅 `AIB_DEV=1`。页面发出的请求：方法、地址、状态、耗时、大小，失败的标 `!!`。带 `id` 看单个请求的完整头部（密钥已隐藏）和响应体（仅限自己的主机） |
 
 元素编号在每次操作后都会变，始终使用最近一次返回的编号。
@@ -92,6 +93,7 @@ cargo build --release
 - **`console` 和 `network`** 看细节，包括单个请求的响应体。
 - **按"是什么"定位**：`click`、`type`、`select`、`upload`、`inspect`、`check`（`fill` 每个字段）可以用 `target` 代替 `id`：`{"testid": "submit"}`、`{"text": "Sign in", "kind": "button"}`、`{"css": "li:last-child button"}`，重名时加 `nth`。每次对当前页面重新解析，重渲染后编号变了也找得到；多个匹配又没给 `nth` 时报错并列出候选。
 - **异步页面用 `wait_for`**：等加载提示消失、列表出现，或用 `quiet_ms` 等流式回复结束，不用固定睡眠。
+- **一串操作用 `steps`**：`[{open}, {click}, {check}, …]` 一次提交一次返回，前面的步骤每步一行（落在哪、页面有没有报错），失败就停在那一步，并附上当时的页面，不用再追问"现在什么样"。
 - **点不了会说原因**：每次 `click` 之后，如果元素被禁用、被遮挡、`pointer-events:none`、隐藏或在视口外，回复里会说明是哪一种、遮挡的是谁。`inspect` 看细节。
 - **`check`** 把"看起来对不对"变成确定的判断：`check id=5 value="a@b.com"` 不对时直接回 `actual "a@b.c"`，不用截图。
 - 响应体只对"自己的主机"开放：`localhost`、回环地址、`*.localhost`、`*.test`、私有网段，以及 `AIB_DEV_HOSTS`（逗号分隔）里列出的。`Authorization`、`Cookie` 等头一律隐藏。
