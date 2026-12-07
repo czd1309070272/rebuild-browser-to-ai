@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// Biggest area of an element picture (CSS px per side), and the edge its image is scaled down to.
-const CLIP_MAX: f64 = 2400.0;
-const SHOT_EDGE: f64 = 1024.0;
-
 impl Session {
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
@@ -112,62 +108,4 @@ impl Session {
         let (y0, y1) = (ys.iter().cloned().fold(f64::MAX, f64::min), ys.iter().cloned().fold(f64::MIN, f64::max));
         Some([x0, y0, x1 - x0, y1 - y0])
     }
-
-    /// JPEG of the current viewport and the CSS viewport width it was taken at.
-    /// A picture of one element, scrolled into view, long edge capped so it stays cheap.
-    pub async fn screenshot_of(&self, id: u32) -> Option<(Vec<u8>, f64)> {
-        use base64::Engine;
-        let [x, y, w, h] = self.element_box(id).await?;
-        if w < 1.0 || h < 1.0 {
-            return None;
-        }
-        // a lazy picture starts loading once it is scrolled into view: give it a moment
-        if let Ok(bid) = self.backend(id) {
-            for _ in 0..10 {
-                let done = self
-                    .call_on(bid, "function(){return this.tagName!=='IMG'||(this.complete&&this.naturalWidth>0)}", json!([]))
-                    .await
-                    .ok()
-                    .and_then(|v| v["result"]["value"].as_bool())
-                    .unwrap_or(true);
-                if done {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(200)).await;
-            }
-        }
-        let [x, y, w, h] = self.element_box(id).await.unwrap_or([x, y, w, h]);
-        // the box is relative to the viewport; the capture clip is relative to the page
-        let off = self.eval("[pageXOffset,pageYOffset]").await.ok()?;
-        let (ox, oy) = (off[0].as_f64().unwrap_or(0.0), off[1].as_f64().unwrap_or(0.0));
-        let (w, h) = (w.min(CLIP_MAX), h.min(CLIP_MAX));
-        let scale = (SHOT_EDGE / w.max(h)).min(1.0);
-        let r = self
-            .cdp()
-            .send(
-                "Page.captureScreenshot",
-                json!({"format": "jpeg", "quality": 70, "captureBeyondViewport": true,
-                       "clip": {"x": x + ox, "y": y + oy, "width": w, "height": h, "scale": scale}}),
-                self.s(),
-            )
-            .await
-            .ok()?;
-        let v: Value = serde_json::from_str(r.get()).ok()?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()?;
-        Some((bytes, w))
-    }
-
-    pub async fn screenshot(&self) -> Option<(Vec<u8>, f64)> {
-        use base64::Engine;
-        let vw = self.eval("innerWidth").await.ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
-        let r = self
-            .cdp()
-            .send("Page.captureScreenshot", json!({"format": "jpeg", "quality": 60}), self.s())
-            .await
-            .ok()?;
-        let v: Value = serde_json::from_str(r.get()).ok()?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()?;
-        Some((bytes, vw))
-    }
-
 }

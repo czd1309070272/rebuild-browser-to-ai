@@ -15,9 +15,11 @@ mod walk;
 mod challenge;
 mod tabulate;
 mod fold;
+mod hints;
 
 pub use snapshot::*;
 use fold::*;
+use hints::*;
 use labels::*;
 use lines::*;
 use tabulate::*;
@@ -30,6 +32,11 @@ pub struct Element {
     pub backend_node_id: i64,
     pub kind: &'static str,
     pub label: String,
+    /// where it is in the document: x, y, width, height (CSS px; zeros if it has no box)
+    pub rect: [f64; 4],
+    /// what the page's own markup says about a thing only a picture shows (canvas, undescribed
+    /// image, icon-only control): ids, class words, titles, icon names, the link it sits in
+    pub note: String,
 }
 
 /// A collapsed page region (nav/aside/footer): shown as one placeholder line, expandable on demand.

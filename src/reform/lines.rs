@@ -117,6 +117,8 @@ impl<'a> Ctx<'a> {
             backend_node_id: self.n.backend_node_id[i],
             kind,
             label: label.to_string(),
+            rect: self.bounds(i).filter(|b| b.len() >= 4).map_or([0.0; 4], |b| [b[0], b[1], b[2], b[3]]),
+            note: String::new(),
         });
         id
     }

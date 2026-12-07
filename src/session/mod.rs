@@ -12,6 +12,7 @@ mod input;
 mod js;
 mod launch;
 mod nav;
+mod shot;
 mod site;
 mod tabs;
 mod wait;

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 mod render;
+mod shot;
 mod tools;
 
 use render::*;
@@ -69,7 +70,7 @@ pub async fn serve() -> Result<()> {
                     )),
                 };
                 let ms = t.elapsed().as_millis();
-                let (ok, mut text) = match &res {
+                let (mut ok, mut text) = match &res {
                     Ok(t) => (true, t.clone()),
                     Err(e) => (false, e.to_string()),
                 };
@@ -80,6 +81,22 @@ pub async fn serve() -> Result<()> {
                         let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
                     }
                     text.push_str("\n(The page stopped responding, so the browser was restarted. Open the page again.)");
+                }
+                // a picture goes out with its context; a failed one says why
+                let mut picture: Option<Vec<u8>> = None;
+                if ok && name == "screenshot" {
+                    if let Some(s) = session.as_ref() {
+                        match shot::take(s, &args).await {
+                            Ok((img, t)) => {
+                                picture = Some(img);
+                                text = t;
+                            }
+                            Err(e) => {
+                                ok = false;
+                                text = e;
+                            }
+                        }
+                    }
                 }
                 call_info = Some((name.clone(), args.clone(), ok, ms));
                 if let Some(d) = &dash {
@@ -101,18 +118,7 @@ pub async fn serve() -> Result<()> {
                         text = format!("{text}\n[the user can watch this browser live at http://127.0.0.1:{}]", d.port);
                     }
                 }
-                let shot = if ok && name == "screenshot" {
-                    match session.as_ref() {
-                        Some(s) => match args["id"].as_u64() {
-                            Some(id) => s.screenshot_of(id as u32).await,
-                            None => s.screenshot().await,
-                        },
-                        None => None,
-                    }
-                } else {
-                    None
-                };
-                Ok(if let Some((img, _)) = shot {
+                Ok(if let Some(img) = picture {
                     use base64::Engine;
                     let data = base64::engine::general_purpose::STANDARD.encode(img);
                     json!({"content": [

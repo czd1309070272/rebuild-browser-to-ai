@@ -67,7 +67,7 @@ Add it to your MCP client. For Claude Code, a project-level `.mcp.json` looks li
 | `fill` | Fill several fields in one call: text, selects, custom dropdowns, checkboxes, radios, switches, file inputs |
 | `upload` | Give files to a file input or an upload / drop area |
 | `tab` | List, switch or close tabs (links that open new tabs are followed automatically) |
-| `screenshot` | Only with `AIB_VISION=1` (for models that can look at pictures). An image of the viewport, or of one element by `id` (canvas, undescribed image, icon-only control). |
+| `screenshot` | Only with `AIB_VISION=1` (for models that can look at pictures). The viewport with the id of every element on it drawn over it (`marks: false` for a plain one), or one element by `id` (canvas, undescribed image, icon-only control; the page is put back where it was). A picture never goes out alone: it comes with its page, section, the lines around it and what the page's own markup says about it (id, class words, icon name, the link it sits in). |
 | `handoff` | Show the current page to the user in a visible window (login, 2FA, captcha, payment confirmation) |
 | `resume` | Go back to automation after the user is done, keeping the login |
 | `clear_site` | Forget one site: its cookies and stored data (only on the user's request) |
