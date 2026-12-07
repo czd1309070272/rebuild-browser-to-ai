@@ -19,6 +19,7 @@ mod site;
 mod tabs;
 mod target;
 mod wait;
+mod waitfor;
 
 pub use site::{site_host, site_port};
 use js::*;

@@ -149,6 +149,38 @@ pub(super) async fn resolve_targets(s: &mut Session, args: &Value) -> Result<Opt
     Ok(Some((out, notes.join("\n"))))
 }
 
+/// The `wait_for` tool: wait until everything asked for holds at once, then say so; on timeout say
+/// which conditions were still not met and what the page showed.
+pub(super) async fn wait_for(s: &mut Session, args: &Value) -> Result<String> {
+    let has = |k: &str| !args[k].is_null();
+    if !["url", "title", "has_text", "no_text", "target", "quiet_ms", "network_idle"].iter().any(|k| has(k)) {
+        bail!("nothing to wait for: give at least one of has_text, no_text, url, title, target (with until), quiet_ms, network_idle");
+    }
+    let target = args.get("target").filter(|t| !t.is_null());
+    let mut c = args.clone();
+    if let Some(t) = target {
+        // `until` belongs to the target
+        let until = args["until"].as_str().unwrap_or("present");
+        if !["present", "gone", "visible", "hidden", "enabled", "disabled"].contains(&until) {
+            bail!("until must be one of present, gone, visible, hidden, enabled, disabled");
+        }
+        let mut t = t.clone();
+        let n = [&t["testid"], &t["css"], &t["text"]].iter().filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())).count();
+        if n != 1 {
+            bail!("target needs exactly one of testid, css or text, e.g. {{\"text\": \"Send\"}}");
+        }
+        t["until"] = json!(until);
+        c["target"] = t;
+    } else if has("until") {
+        bail!("until goes with a target");
+    }
+    let timeout = args["timeout"].as_u64().unwrap_or(10_000).clamp(100, 60_000);
+    let w = s.wait_for(&c, timeout).await?;
+    let failed = w.rows.iter().filter(|(ok, _)| !ok).count();
+    let head = if w.ok { format!("PASS: everything held after {} ms", w.ms) } else { format!("TIMEOUT after {} ms: {failed} of {} conditions still not met", w.ms, w.rows.len()) };
+    Ok(format!("{head}\n{}", w.rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n")))
+}
+
 /// `"text"`, cut to a readable length.
 fn q(s: &str) -> String {
     let s = if s.chars().count() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s.to_string() };

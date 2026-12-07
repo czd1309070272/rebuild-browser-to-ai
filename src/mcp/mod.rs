@@ -279,6 +279,19 @@ sign-ins and cookies from it are not kept",
             }
             return if name == "console" { Ok(dev::console(s, args)) } else { dev::network(s, args).await };
         }
+        "wait_for" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("wait_for is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            if s.last.is_none() {
+                return Err(anyhow!("no page loaded; call open first"));
+            }
+            let r = dev::wait_for(s, args).await?;
+            // what the page threw while we waited, and the page as it is now
+            let _ = s.snapshot().await;
+            let tail = dev::receipt(s).map(|r| format!("\n\n{r}")).unwrap_or_default();
+            return Ok(format!("{r}{tail}"));
+        }
         "inspect" => {
             if !crate::dev::enabled() {
                 return Err(anyhow!("inspect is not available here: it needs development mode (AIB_DEV=1)"));

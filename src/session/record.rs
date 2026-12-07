@@ -237,6 +237,19 @@ impl Session {
         l.lock().unwrap().net.iter().filter(|r| r.seq > since && r.sid.as_deref() == Some(self.sid.as_str())).cloned().collect()
     }
 
+    /// Requests of the current tab that have not finished (long-lived EventSource / WebSocket
+    /// connections are not counted: they are open by design), as "METHOD url".
+    pub fn dev_pending(&self) -> Vec<String> {
+        let Some(l) = &self.log else { return Vec::new() };
+        l.lock()
+            .unwrap()
+            .net
+            .iter()
+            .filter(|r| r.ms.is_none() && r.sid.as_deref() == Some(self.sid.as_str()) && !matches!(r.kind.as_str(), "EventSource" | "WebSocket"))
+            .map(|r| format!("{} {}", r.method, r.url))
+            .collect()
+    }
+
     /// Host of the page being looked at.
     pub fn dev_page_host(&self) -> String {
         self.last.as_ref().map(|p| crate::dev::url_host(&p.url).to_string()).unwrap_or_default()
