@@ -80,13 +80,22 @@ fn add_target(t: &mut Value) {
     let name = t["name"].as_str().unwrap_or("").to_string();
     let target = json!({"type": "object", "description": "pick the element by what it is instead of by id, which changes after every action: exactly one of testid (data-testid / data-test / data-cy), css (a selector) or text (its visible label; an exact match wins over a partial one); optionally kind (button, link, input, toggle, select ...) and nth (1-based, in page order, when several match). More than one match without nth is an error that lists them.",
         "properties": {"testid": {"type": "string"}, "css": {"type": "string"}, "text": {"type": "string"}, "kind": {"type": "string"}, "nth": {"type": "integer"}}});
+    // (indexing a missing key for writing would insert a null: `required: null` makes clients
+    // refuse the whole tool list, so only look at it with get_mut)
+    fn drop_id_requirement(schema: &mut Value) {
+        let Some(obj) = schema.as_object_mut() else { return };
+        if let Some(req) = obj.get_mut("required").and_then(|r| r.as_array_mut()) {
+            req.retain(|r| r.as_str() != Some("id"));
+            if req.is_empty() {
+                obj.remove("required");
+            }
+        }
+    }
     let schema = &mut t["inputSchema"];
     match name.as_str() {
         "click" | "type" | "select" | "upload" | "inspect" | "check" => {
             schema["properties"]["target"] = target;
-            if let Some(req) = schema["required"].as_array_mut() {
-                req.retain(|r| r.as_str() != Some("id"));
-            }
+            drop_id_requirement(schema);
             if name != "check" {
                 let d = t["description"].as_str().unwrap_or("").to_string();
                 t["description"] = json!(format!("{d} Give id or target."));
@@ -95,10 +104,51 @@ fn add_target(t: &mut Value) {
         "fill" => {
             let item = &mut schema["properties"]["fields"]["items"];
             item["properties"]["target"] = target;
-            if let Some(req) = item["required"].as_array_mut() {
-                req.retain(|r| r.as_str() != Some("id"));
-            }
+            drop_id_requirement(item);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Clients refuse a whole tool list over one malformed schema (`required: null`, an empty
+    /// `required`, a required name that is not a property).
+    fn well_formed(t: &Value) {
+        fn walk(v: &Value, at: &str) {
+            if let Some(o) = v.as_object() {
+                if let Some(r) = o.get("required") {
+                    let a = r.as_array().unwrap_or_else(|| panic!("{at}: required is not an array: {r}"));
+                    assert!(!a.is_empty(), "{at}: required is empty");
+                    for k in a {
+                        assert!(o["properties"].get(k.as_str().unwrap()).is_some(), "{at}: required {k} is not a property");
+                    }
+                }
+                for (k, c) in o {
+                    walk(c, &format!("{at}/{k}"));
+                }
+            }
+        }
+        walk(t, t["name"].as_str().unwrap_or("?"));
+        assert_eq!(t["inputSchema"]["type"], "object");
+    }
+
+    #[test]
+    fn schemas_stay_well_formed_with_targets() {
+        for t in tools().as_array().unwrap() {
+            well_formed(t);
+        }
+        // the dev variant of every tool, whatever the environment of the test
+        for t in ["click", "type", "select", "upload", "inspect", "check", "fill", "open"] {
+            let Some(mut tool) = tools().as_array().unwrap().iter().find(|x| x["name"] == t).cloned() else { continue };
+            add_target(&mut tool);
+            well_formed(&tool);
+        }
+        let mut check = json!({"name": "check", "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}}});
+        add_target(&mut check);
+        well_formed(&check);
+        assert!(check["inputSchema"].get("required").is_none());
     }
 }
