@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>aib · 实时观察</title>
+<style>
+  :root { --bg:#101214; --panel:#181b1f; --line:#2a2f36; --text:#d9dee4; --dim:#8a939d; --ok:#4fbf7f; --err:#e5616b; --hl:#ffb000; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:13px/1.45 ui-sans-serif, system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; gap:12px; align-items:center; padding:8px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header b { font-size:14px; letter-spacing:.3px; }
+  #dot { width:9px; height:9px; border-radius:50%; background:var(--dim); flex:none; }
+  #dot.live { background:var(--ok); box-shadow:0 0 6px var(--ok); }
+  #where { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:1; }
+  .tag { padding:1px 7px; border:1px solid var(--line); border-radius:9px; color:var(--dim); font-size:12px; }
+  main { flex:1; display:grid; grid-template-columns: minmax(0,1.55fr) minmax(320px,1fr); min-height:0; }
+  #stage { display:flex; flex-direction:column; min-height:0; border-right:1px solid var(--line); }
+  #tabs { display:flex; gap:6px; padding:8px 12px; align-items:center; }
+  #tabs button { background:none; color:var(--dim); border:1px solid var(--line); border-radius:6px; padding:3px 10px; cursor:pointer; font:inherit; }
+  #tabs button.on { color:var(--text); border-color:var(--dim); }
+  #caption { margin-left:auto; color:var(--dim); }
+  #shotwrap { flex:1; overflow:auto; padding:0 12px 12px; }
+  #shotbox { position:relative; display:inline-block; }
+  #shot { display:block; max-width:100%; border:1px solid var(--line); border-radius:4px; background:#fff; }
+  #box { position:absolute; border:2px solid var(--hl); border-radius:3px; box-shadow:0 0 0 9999px rgba(0,0,0,.25); pointer-events:none; display:none; }
+  #empty { color:var(--dim); padding:40px 12px; }
+  #side { display:flex; flex-direction:column; min-height:0; }
+  #log { flex:1; overflow:auto; }
+  .ev { padding:7px 12px; border-bottom:1px solid var(--line); cursor:pointer; }
+  .ev:hover { background:#1d2126; }
+  .ev.sel { background:#222831; }
+  .ev .top { display:flex; gap:8px; align-items:baseline; }
+  .ev .tool { font-weight:600; }
+  .ev .ok { color:var(--ok); } .ev .err { color:var(--err); }
+  .ev .ms { margin-left:auto; color:var(--dim); font-variant-numeric: tabular-nums; }
+  .ev .args, .ev .sum { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-family: ui-monospace, Consolas, monospace; font-size:12px; }
+  #textwrap { height:40%; border-top:1px solid var(--line); display:flex; flex-direction:column; }
+  #texthead { padding:6px 12px; color:var(--dim); display:flex; }
+  #texthead span { margin-left:auto; }
+  #text { flex:1; margin:0; padding:0 12px 12px; overflow:auto; white-space:pre-wrap; word-break:break-all; font:12px/1.5 ui-monospace, Consolas, "Microsoft YaHei", monospace; }
+  /* narrow screens (side panes, phones): stack screenshot above the timeline, page scrolls */
+  @media (max-width: 900px) {
+    body { height:auto; min-height:100vh; }
+    header { flex-wrap:wrap; row-gap:4px; }
+    #where { flex-basis:100%; order:5; }
+    main { display:block; }
+    #stage { border-right:0; border-bottom:1px solid var(--line); }
+    #shotwrap { padding:0 8px 8px; }
+    #shot { width:100%; }
+    #log { max-height:40vh; }
+    #textwrap { height:auto; }
+    #text { max-height:50vh; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div id="dot" title="是否有新的操作"></div>
+  <b>aib 实时观察</b>
+  <span id="mode" class="tag">—</span>
+  <span id="where">等待 AI 的第一个操作…</span>
+  <label class="tag"><input type="checkbox" id="follow" checked> 跟随最新</label>
+</header>
+<main>
+  <section id="stage">
+    <div id="tabs">
+      <button id="tAfter" class="on">操作后</button>
+      <button id="tBefore">操作前（标出目标）</button>
+      <span id="caption"></span>
+    </div>
+    <div id="shotwrap">
+      <div id="shotbox"><img id="shot" alt=""><div id="box"></div></div>
+      <div id="empty">打开本页之后，AI 的下一个操作会带截图。截图只在有人观看时才拍，不观看时不影响速度。</div>
+    </div>
+  </section>
+  <section id="side">
+    <div id="log"></div>
+    <div id="textwrap">
+      <div id="texthead">AI 收到的文字 <span id="tlen"></span></div>
+      <pre id="text"></pre>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let events = [], sel = null, view = 'after', lastSeq = 0, lastLoaded = '';
+
+function fmtArgs(a) { try { const o = JSON.parse(a); return Object.entries(o).map(([k,v]) => k + '=' + JSON.stringify(v)).join('  '); } catch { return a; } }
+
+function renderLog() {
+  const log = $('log');
+  log.innerHTML = '';
+  for (const e of [...events].reverse()) {
+    const d = document.createElement('div');
+    d.className = 'ev' + (sel && sel.seq === e.seq ? ' sel' : '');
+    d.innerHTML = `<div class="top"><span class="${e.ok ? 'ok' : 'err'}">${e.ok ? '●' : '✕'}</span><span class="tool"></span><span class="ms">${e.ms} ms · ${e.chars} 字</span></div><div class="args"></div><div class="sum"></div>`;
+    d.querySelector('.tool').textContent = e.tool;
+    d.querySelector('.args').textContent = fmtArgs(e.args);
+    d.querySelector('.sum').textContent = e.summary;
+    d.onclick = () => { $('follow').checked = false; select(e); };
+    log.appendChild(d);
+  }
+}
+
+function select(e) {
+  sel = e;
+  if (!e.before && view === 'before') view = 'after';
+  renderLog(); showShot(); loadText();
+}
+
+function showShot() {
+  $('tBefore').classList.toggle('on', view === 'before');
+  $('tAfter').classList.toggle('on', view === 'after');
+  $('tBefore').disabled = !(sel && sel.before);
+  const has = sel && (view === 'before' ? sel.before : sel.after);
+  const key = has ? `${sel.seq}/${view}` : '';
+  $('empty').style.display = has ? 'none' : 'block';
+  $('shot').style.display = has ? 'block' : 'none';
+  $('caption').textContent = sel ? `#${sel.seq} ${sel.tool}` : '';
+  if (has && key !== lastLoaded) { lastLoaded = key; $('shot').src = `/img/${key}?t=${Date.now()}`; }
+  drawBox();
+}
+
+function drawBox() {
+  const b = $('box'), img = $('shot');
+  if (!(sel && view === 'before' && sel.target && img.naturalWidth)) { b.style.display = 'none'; return; }
+  const s = img.clientWidth / (sel.vw || img.naturalWidth);
+  const [x, y, w, h] = sel.target;
+  Object.assign(b.style, { display:'block', left: x*s + 'px', top: y*s + 'px', width: Math.max(w*s, 6) + 'px', height: Math.max(h*s, 6) + 'px' });
+}
+
+async function loadText() {
+  if (!sel) return;
+  const t = await (await fetch('/text/' + sel.seq)).text();
+  $('text').textContent = t; $('tlen').textContent = t.length + ' 字';
+}
+
+async function poll() {
+  try {
+    const st = await (await fetch('/state')).json();
+    $('where').textContent = st.url ? `${st.title || ''}  ·  ${st.url}` : '等待 AI 的第一个操作…';
+    $('mode').textContent = st.headed ? '可见窗口（等人操作）' : '无头（AI 在操作）';
+    const newest = st.events[st.events.length - 1];
+    $('dot').classList.toggle('live', !!newest && newest.seq !== lastSeq);
+    events = st.events;
+    if (newest && $('follow').checked && (newest.seq !== lastSeq || (sel && sel.seq === newest.seq && (newest.after !== sel.after || newest.before !== sel.before)))) {
+      lastSeq = newest.seq;
+      view = newest.before ? 'before' : 'after';
+      select(newest);
+      if (newest.before) setTimeout(() => { if (sel && sel.seq === newest.seq) { view = 'after'; showShot(); } }, 1200);
+    } else {
+      if (sel) { const fresh = events.find(e => e.seq === sel.seq); if (fresh) sel = fresh; }
+      renderLog(); showShot();
+    }
+  } catch (e) { $('where').textContent = 'aib 未运行（或已退出）'; $('dot').classList.remove('live'); }
+  setTimeout(poll, 700);
+}
+
+$('tAfter').onclick = () => { view = 'after'; showShot(); };
+$('tBefore').onclick = () => { view = 'before'; showShot(); };
+$('shot').onload = drawBox;
+window.onresize = drawBox;
+poll();
+</script>
+</body>
+</html>

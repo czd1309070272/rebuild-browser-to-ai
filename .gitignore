@@ -1,0 +1,6 @@
+/target
+/target-dev
+# local MCP client config (holds a machine-specific path)
+/.mcp.json
+# end-to-end tests and their scratch output stay local
+/tests
