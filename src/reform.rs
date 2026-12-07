@@ -571,8 +571,12 @@ impl<'a> Ctx<'a> {
         let mut stack = vec![self.first_child[i]];
         let (mut seen, mut found) = (0, None);
         while let Some(c) = stack.pop() {
-            if c < 0 || seen > 80 {
+            if c < 0 {
                 continue;
+            }
+            if seen > 80 {
+                // too big to be a checkbox's own box: a page-sized container is not one choice
+                return None;
             }
             seen += 1;
             let c = c as usize;
@@ -1381,7 +1385,7 @@ impl<'a> Ctx<'a> {
                 return;
             }
             // a custom-drawn checkbox/radio: the clickable box around a hidden native input
-            if self.clickable[i] && !aria_btn {
+            if self.clickable[i] && !aria_btn && !matches!(name, "body" | "html") {
                 if let Some(c) = self.hidden_choice(i) {
                     let label = self.label_of(i, MAX_CLICK_LABEL, false).unwrap_or_default();
                     let label = label.trim().to_string();

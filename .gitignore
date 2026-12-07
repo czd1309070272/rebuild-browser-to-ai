@@ -4,3 +4,4 @@
 /.mcp.json
 # end-to-end tests and their scratch output stay local
 /tests
+/target-base
