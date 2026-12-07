@@ -4,6 +4,9 @@ pub(super) const DEFAULT_BUDGET: usize = 8_000; // chars per page
 
 pub(super) const MAX_LINE: usize = 1_500;
 
+/// below this many chars a page is returned whole after an action: a diff would save nothing
+const MIN_DIFF_PAGE: usize = 1_500;
+
 /// lines listed under "appeared after this action"
 pub(super) const NEW_LINES_MAX: usize = 15;
 
@@ -69,6 +72,84 @@ pub(super) fn render(head: &str, lines: &[String], pageno: usize, budget: usize)
         out.push_str(&format!("[… more: read page={}]", pageno + 1));
     }
     out
+}
+
+/// After an action that left the page where it was: only the lines that are new or different (with
+/// their ids) instead of the whole page again. A line counts as unchanged only when its text, ids
+/// included, is identical to the one before, so every id that is not shown still means what it meant.
+/// None when the page is small, or changed so much that the whole page is the better answer.
+pub(super) fn render_changes(
+    head: &str,
+    lines: &[String],
+    before: &[String],
+    budget: usize,
+) -> Option<String> {
+    let total: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+    if total < MIN_DIFF_PAGE {
+        return None;
+    }
+    let mut left: std::collections::HashMap<&str, usize> = Default::default();
+    for l in before {
+        *left.entry(l.as_str()).or_insert(0) += 1;
+    }
+    let mut changed: Vec<&String> = Vec::new();
+    let mut kept: Vec<&str> = Vec::new(); // unchanged lines, in their order now
+    for l in lines {
+        match left.get_mut(l.as_str()) {
+            Some(n) if *n > 0 => {
+                *n -= 1;
+                kept.push(l);
+            }
+            _ => changed.push(l),
+        }
+    }
+    let gone: usize = left.values().sum();
+    // the same lines in another order (a sort, a reshuffle) is a change a diff of lines cannot show
+    let mut owed: std::collections::HashMap<&str, usize> = Default::default();
+    for l in &kept {
+        *owed.entry(l).or_insert(0) += 1;
+    }
+    let before_kept = before.iter().filter(|l| match owed.get_mut(l.as_str()) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            true
+        }
+        _ => false,
+    });
+    if !before_kept.map(String::as_str).eq(kept.iter().copied()) {
+        return None;
+    }
+    let changed_chars: usize = changed.iter().map(|l| l.chars().count() + 1).sum();
+    if changed_chars * 10 > total * 6 {
+        return None;
+    }
+    let mut out = format!("{head}\n");
+    if changed.is_empty() {
+        out.push_str(&format!(
+            "[the page did not change visibly ({} lines, {gone} gone); ids are as before; read shows the whole page]\n",
+            lines.len()
+        ));
+        return Some(out);
+    }
+    out.push_str(&format!(
+        "[page changed by this action: {} new or different lines of {}, {gone} gone; the other lines and their ids are as before, read shows the whole page]\n\n",
+        changed.len(),
+        lines.len()
+    ));
+    let owned: Vec<String> = changed.iter().map(|l| (*l).clone()).collect();
+    let mut used = 0usize;
+    let all = chunk_lines(&owned);
+    for (k, l) in all.iter().enumerate() {
+        let len = l.chars().count() + 1;
+        if used + len > budget && k > 0 {
+            out.push_str(&format!("[… {} more changed lines not shown; read shows the whole page]\n", all.len() - k));
+            break;
+        }
+        used += len;
+        out.push_str(l);
+        out.push('\n');
+    }
+    Some(out)
 }
 
 /// Lines whose document position falls inside the viewport, in output order.

@@ -291,6 +291,12 @@ sign-ins and cookies from it are not kept",
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.elements.iter().map(|e| e.backend_node_id).collect())))
         .flatten();
 
+    // the lines of the page as it was before an action: afterwards only what changed is returned
+    // when the page stayed the same (a click that opens a menu does not need the whole page again)
+    let before_lines: Option<(String, Vec<String>)> = matches!(name, "click" | "click_at" | "type" | "select" | "fill" | "upload")
+        .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.lines.clone())))
+        .flatten();
+
     match name {
         "open" if opened => {}
         "open" => s.goto(&string("url")?).await?,
@@ -529,12 +535,22 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     };
     // after a scroll, show exactly what is on screen now (not a page of the whole document)
     let mut shown_now: std::collections::HashSet<String> = Default::default();
-    let mut out = if let (Some((top, vh, doc_h)), None) = (scrolled, region) {
+    // an action that left the page where it was: only the lines that differ from before
+    let mut diff_out: Option<String> = None;
+    if let (Some((u, old)), None, None) = (&before_lines, region, section) {
+        if *u == page.url && page.challenge.is_none() && std::env::var("AIB_ACTION_DIFF").map_or(true, |v| v != "off") {
+            diff_out = render_changes(&head, lines, old, budget);
+        }
+    }
+    let diffed = diff_out.is_some();
+    let mut out = if let Some(d) = diff_out {
+        d
+    } else if let (Some((top, vh, doc_h)), None) = (scrolled, region) {
         render_viewport(&head, page, &s.last_view, prev_keys.as_ref(), top, vh, doc_h, budget, &mut shown_now)
     } else {
         render(&head, lines, pageno, budget)
     };
-    if let Some((u, seen)) = &before {
+    if let (false, Some((u, seen))) = (diffed, &before) {
         if *u == page.url {
             let fresh: Vec<String> = page
                 .elements

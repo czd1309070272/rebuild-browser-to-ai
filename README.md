@@ -117,6 +117,7 @@ cargo build --release
 - 自定义控件按结构识别：隐藏 input 的复选框和单选成为 `toggle`，可搜索下拉和级联选择成为 `combobox`，上传和拖放区成为 `upload` / `dropzone`。
 - 长页面按字符预算分页（`budget`，默认 8000，或 `AIB_BUDGET`）。
 - 操作之后，回复还会列出因此出现在页面上的新内容。
+- 点击、输入、选择、填表、上传之后，如果页面没有跳转，回复只含有变化的行（没变的行连同编号都与之前一致），页面没变则只有一行说明；页面很小、变化过半、行的顺序变了或发生跳转时，仍给整页。`read` 随时给整页。`AIB_ACTION_DIFF=off` 关闭，一律给整页。
 
 ## 视觉模式（`AIB_VISION=1`）
 
@@ -168,6 +169,7 @@ aib clear [site] [-y]   清除一个站点，或整个配置目录
 | `AIB_HEADED_SITES` | 需要窗口的站点名单文件，或 `off` |
 | `AIB_AUTO_HANDOFF=off` | 遇到验证页只报告，不弹窗（无人值守时） |
 | `AIB_BUDGET` | 每页输出的默认字符数 |
+| `AIB_ACTION_DIFF=off` | 操作后一律返回整页，不只返回变化的行（遇到怀疑差异时的保险） |
 | `AIB_QUIET_MS` | DOM 静止多久才取快照（默认 150） |
 | `AIB_DASHBOARD_PORT` | 观察页端口，或 `off` |
 | `AIB_EVIDENCE` | `off`，或证据记录的目录 |
