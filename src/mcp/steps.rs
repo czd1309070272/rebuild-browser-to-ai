@@ -43,8 +43,9 @@ fn brief(tool: &str, out: &str) -> String {
     }
     let lines: Vec<&str> = out.lines().collect();
     let Some(h) = lines.iter().position(|l| l.starts_with("# ")) else {
-        // not a page (tab list, console, network, inspect ...): short enough to show, cut if not
-        return cut(out, 400);
+        // not a page (tab list, console, network, inspect, evaluate ...): short enough to show, cut if not
+        let body = out.find("\n\n[dev] no new errors").map_or(out, |i| &out[..i]);
+        return cut(body, 400);
     };
     let mut keep: Vec<String> = Vec::new();
     for l in &lines[..h] {

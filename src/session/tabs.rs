@@ -47,6 +47,7 @@ impl Session {
             if self.known.insert(id.to_string()) {
                 if let Ok(sid) = attach(self.cdp(), id).await {
                     if init_tab(self.cdp(), &sid, self.mode).await.is_ok() {
+                        self.emu_for_new_tab(&sid).await;
                         self.tabs.push(Tab { target_id: id.to_string(), sid });
                         self.cur = self.tabs.len() - 1;
                         self.tab_note = Some(format!(
@@ -66,6 +67,7 @@ impl Session {
                     self.known.insert(id.clone());
                     if let Ok(sid) = attach(self.cdp(), &id).await {
                         let _ = init_tab(self.cdp(), &sid, self.mode).await;
+                        self.emu_for_new_tab(&sid).await;
                         self.tabs.push(Tab { target_id: id, sid });
                         self.cur = 0;
                         changed = true;

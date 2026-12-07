@@ -303,6 +303,16 @@ sign-ins and cookies from it are not kept",
             let tail = dev::receipt(s).map(|r| format!("\n\n{r}")).unwrap_or_default();
             return Ok(format!("{r}{tail}"));
         }
+        "evaluate" | "emulate" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("{name} is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            let out = if name == "evaluate" { dev::evaluate(s, args).await? } else { dev::emulate(s, args).await? };
+            // the script or the new screen size may have changed the page: fresh ids, and what it threw
+            let _ = s.snapshot().await;
+            let tail = dev::receipt(s).map(|r| format!("\n\n{r}")).unwrap_or_default();
+            return Ok(format!("{out}{tail}"));
+        }
         "inspect" => {
             if !crate::dev::enabled() {
                 return Err(anyhow!("inspect is not available here: it needs development mode (AIB_DEV=1)"));

@@ -98,8 +98,18 @@ impl Session {
             .ok()
             .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
             .and_then(|v| v.get("cookies").cloned());
+        let emu = self.emu.clone();
         let profile = self.browser.close_keep().await;
         let mut s = Session::start(mode, Some(profile)).await?;
+        // what `emulate` set follows the page into the new browser (not into a window a human uses)
+        if !emu.is_default() && mode != Mode::Visible {
+            s.emu = emu;
+            let origin = url.split_once("://").filter(|_| super::evaluate::own_page(&url)).map(|(sc, r)| format!("{sc}://{}", r.split(['/', '?', '#']).next().unwrap_or("")));
+            let sid = s.sid.clone();
+            let _ = s.emu_apply(&sid, origin.as_deref(), false).await;
+        } else if !emu.is_default() {
+            s.emu = emu; // kept, applied again when the headless browser comes back
+        }
         if let Some(Value::Array(mut cs)) = cookies {
             for c in cs.iter_mut() {
                 if let Some(o) = c.as_object_mut() {

@@ -1,3 +1,6 @@
+// the tool list is one big json! literal
+#![recursion_limit = "512"]
+
 mod cdp;
 mod dash;
 mod dev;

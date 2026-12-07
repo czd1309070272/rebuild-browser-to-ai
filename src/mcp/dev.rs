@@ -181,6 +181,121 @@ pub(super) async fn wait_for(s: &mut Session, args: &Value) -> Result<String> {
     Ok(format!("{head}\n{}", w.rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n")))
 }
 
+/// The `evaluate` tool: run a script in the page and return its value. Own hosts only.
+pub(super) async fn evaluate(s: &mut Session, args: &Value) -> Result<String> {
+    let expr = args["expression"].as_str().filter(|e| !e.trim().is_empty()).ok_or_else(|| anyhow!("missing string `expression` (the script to run in the page)"))?;
+    let timeout = args["timeout"].as_u64().unwrap_or(10_000);
+    let cap = args["max_chars"].as_u64().unwrap_or(4_000).clamp(200, 20_000) as usize;
+    s.dev_evaluate(expr, timeout, cap).await
+}
+
+/// Turns the arguments of `emulate` into the settings that should hold afterwards: what was not
+/// mentioned stays as it was, `reset` clears everything, `desktop` / `auto` / `none` / `off` /
+/// `1` clear one setting.
+pub(super) fn emulation(cur: &crate::session::Emu, args: &Value) -> Result<crate::session::Emu> {
+    use crate::session::{Emu, Net, Viewport, net_preset, preset};
+    let has = |k: &str| !args[k].is_null();
+    let mut e = if args["reset"].as_bool() == Some(true) { Emu::default() } else { cur.clone() };
+    let num = |k: &str| -> Result<Option<f64>> {
+        match &args[k] {
+            Value::Null => Ok(None),
+            v => v.as_f64().map(Some).ok_or_else(|| anyhow!("{k} must be a number")),
+        }
+    };
+    // screen
+    let custom = has("width") || has("height") || has("scale") || has("mobile");
+    if let Some(name) = args["viewport"].as_str() {
+        if custom {
+            bail!("give a viewport preset or width and height, not both");
+        }
+        e.viewport = preset(name).ok_or_else(|| anyhow!("viewport must be mobile, tablet, laptop or desktop (or give width and height), got {name:?}"))?;
+    } else if custom {
+        let (w, h) = (num("width")?, num("height")?);
+        let (Some(w), Some(h)) = (w, h) else { bail!("width and height go together") };
+        if !(200.0..=4000.0).contains(&w) || !(200.0..=4000.0).contains(&h) {
+            bail!("width and height must be between 200 and 4000");
+        }
+        let mobile = args["mobile"].as_bool().unwrap_or(false);
+        let scale = num("scale")?.unwrap_or(1.0);
+        if !(0.5..=4.0).contains(&scale) {
+            bail!("scale must be between 0.5 and 4");
+        }
+        e.viewport = Some(Viewport { width: w as u32, height: h as u32, scale, mobile });
+    }
+    // preferences
+    if let Some(c) = args["color_scheme"].as_str() {
+        e.scheme = match c {
+            "light" | "dark" => Some(c.to_string()),
+            "auto" => None,
+            _ => bail!("color_scheme must be light, dark or auto"),
+        };
+    }
+    if let Some(m) = args["reduced_motion"].as_bool() {
+        e.reduced_motion = m;
+    }
+    // connection
+    let net_custom = has("latency_ms") || has("download_kbps") || has("upload_kbps");
+    if let Some(name) = args["network"].as_str() {
+        if net_custom {
+            bail!("give a network preset or latency_ms / download_kbps / upload_kbps, not both");
+        }
+        e.net = net_preset(name).ok_or_else(|| anyhow!("network must be offline, slow-3g, fast-3g, 4g or none (or give latency_ms and download_kbps), got {name:?}"))?;
+    } else if net_custom {
+        let (lat, down, up) = (num("latency_ms")?.unwrap_or(0.0), num("download_kbps")?.unwrap_or(0.0), num("upload_kbps")?.unwrap_or(0.0));
+        if lat < 0.0 || down < 0.0 || up < 0.0 {
+            bail!("latency_ms, download_kbps and upload_kbps cannot be negative");
+        }
+        e.net = Some(Net { offline: false, latency_ms: lat, down_kbps: down, up_kbps: up, name: "custom".into() });
+    }
+    if let Some(c) = num("cpu_slowdown")? {
+        if !(1.0..=20.0).contains(&c) {
+            bail!("cpu_slowdown must be between 1 (normal) and 20");
+        }
+        e.cpu = (c > 1.0).then_some(c);
+    }
+    // place and language
+    if let Some(g) = args.get("geolocation").filter(|g| !g.is_null()) {
+        if g["off"].as_bool() == Some(true) {
+            e.geo = None;
+        } else {
+            let (Some(lat), Some(lon)) = (g["latitude"].as_f64(), g["longitude"].as_f64()) else {
+                bail!("geolocation needs latitude and longitude (or {{\"off\": true}})");
+            };
+            if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+                bail!("latitude must be within ±90 and longitude within ±180");
+            }
+            e.geo = Some((lat, lon, g["accuracy"].as_f64().unwrap_or(10.0).max(0.0)));
+        }
+    }
+    for (k, slot) in [("timezone", &mut e.timezone), ("locale", &mut e.locale)] {
+        if let Some(v) = args[k].as_str() {
+            *slot = (v != "auto" && !v.trim().is_empty()).then(|| v.trim().to_string());
+        }
+    }
+    Ok(e)
+}
+
+/// The `emulate` tool: how the page is seen, connected and located. With nothing to change it
+/// reports what is in force.
+pub(super) async fn emulate(s: &mut Session, args: &Value) -> Result<String> {
+    let old = s.emu().clone();
+    let new = emulation(&old, args)?;
+    s.emu_validate(&new).await?;
+    let (had_lang, has_lang) = (old.locale.is_some(), new.locale.is_some());
+    s.set_emu(new);
+    match s.emu_apply_current(had_lang && !has_lang).await {
+        Ok(seen) => Ok(format!("Emulating:\n{}\n{seen}\n(element ids are fresh; call read to see the page at this size)", s.emu().describe())),
+        Err(e) => {
+            // the browser refused one of them (a time zone it does not know, say): put back what was there
+            let back = old.clone();
+            s.set_emu(old);
+            // (the language of the refused settings may have gone through before the failure)
+            let _ = s.emu_apply_current(!back.locale.is_some()).await;
+            Err(anyhow!("the browser did not accept that, nothing was changed: {e}"))
+        }
+    }
+}
+
 /// `"text"`, cut to a readable length.
 fn q(s: &str) -> String {
     let s = if s.chars().count() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s.to_string() };

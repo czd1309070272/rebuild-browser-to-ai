@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 use tokio::{sync::broadcast::Receiver, time::timeout};
 
 mod check;
+mod emulate;
+mod evaluate;
 mod input;
 mod js;
 mod launch;
@@ -21,6 +23,7 @@ mod target;
 mod wait;
 mod waitfor;
 
+pub use emulate::{Emu, Net, Viewport, net_preset, preset};
 pub use site::{site_host, site_port};
 use js::*;
 use wait::*;
@@ -67,6 +70,8 @@ pub struct Session {
     pub receipt_at: u64,
     pub console_at: u64,
     pub net_at: u64,
+    /// dev mode: what `emulate` set (screen, scheme, network, place), kept for new tabs and restarts
+    emu: Emu,
 }
 
 /// Per-tab setup: domains, DOM-quiet tracker, and (headless only) speed-ups.
@@ -133,7 +138,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0 })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default() })
     }
 
     // ---------- tabs ----------
