@@ -1718,6 +1718,14 @@ const ROW_MAX_LINES: usize = 12; // a card taller than this is content, not a ro
 const ROW_MAX_CHARS: usize = 240;
 const CONST_CELL_MAX: usize = 40;
 
+/// A line as a table cell: no list bullet, no heading hashes.
+fn cell_text(l: &str) -> &str {
+    let t = l.trim();
+    let t = t.strip_prefix("- ").unwrap_or(t);
+    let h = t.trim_start_matches('#');
+    if h.len() < t.len() && h.starts_with(' ') { h.trim_start() } else { t }
+}
+
 /// Does the line hold an action control (not just a link)? Markers look like `[12 button: Book]`.
 fn has_action(line: &str) -> bool {
     const KINDS: [&str; 8] = ["button", "click", "toggle", "input", "select", "combobox", "editable", "upload"];
@@ -1753,7 +1761,9 @@ impl<'a> Ctx<'a> {
             .map(|(&n, l)| {
                 let t = l.trim_start();
                 let mut v = Vec::new();
-                if t.starts_with("[+ ") || t.starts_with('#') || t.starts_with('↳') {
+                // (a heading inside a card is the card's title; the size limits keep section
+                // headings with their long bodies from being squeezed into one row)
+                if t.starts_with("[+ ") || t.starts_with('↳') {
                     return v;
                 }
                 let mut a = n as i64;
@@ -1819,7 +1829,7 @@ impl<'a> Ctx<'a> {
             let mut bounds = starts.clone();
             bounds.push(j);
             let mut rows: Vec<Vec<&str>> = (0..starts.len())
-                .map(|r| lines[bounds[r]..bounds[r + 1]].iter().map(|l| l.trim().strip_prefix("- ").unwrap_or(l.trim())).collect())
+                .map(|r| lines[bounds[r]..bounds[r + 1]].iter().map(|l| cell_text(l)).collect())
                 .collect();
             // cells that are the same in every row and hold no element are said once
             let mut same: Vec<String> = Vec::new();
