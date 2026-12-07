@@ -54,7 +54,7 @@ fn file_name(src: &str) -> Option<String> {
 impl<'a> Ctx<'a> {
     pub(super) fn set_note(&mut self, id: u32, i: usize) {
         let note = self.hint_note(i);
-        if let Some(e) = self.elements.get_mut(id as usize - 1) {
+        if let Some(e) = self.elements.iter_mut().rev().find(|e| e.id == id) {
             e.note = note;
         }
     }

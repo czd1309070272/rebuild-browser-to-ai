@@ -73,6 +73,8 @@ pub struct Reformed {
     /// A visible password field is on the page (login form).
     pub has_password: bool,
     pub elements: Vec<Element>,
+    /// the next element number that has not been handed out on this page
+    pub next_id: u32,
     pub node_count: usize,
 }
 
@@ -82,10 +84,28 @@ const MAX_CLICK_LABEL: usize = 80;
 
 /// `vision`: the model can look at pictures, so say where the text view falls short (drawn content,
 /// pictures without a description, icon-only controls) and give those places ids to look at.
-pub fn reform(snap: &Snapshot, vision: bool) -> Option<Reformed> {
+pub fn reform(snap: &Snapshot, vision: bool, prior: Option<IdMemory>) -> Option<Reformed> {
     let doc = snap.documents.first()?;
-    let r = Ctx::new(snap, doc, vision);
+    // ids carry over only for the same document address
+    let url = snap.strings.get(doc.document_url.max(0) as usize).map_or("", |s| s.as_str());
+    let prior = prior.filter(|m| m.url == url);
+    let r = Ctx::new(snap, doc, vision, prior);
     Some(r.run())
+}
+
+/// What the previous snapshot of a page numbered: an element that is still there keeps its id, a
+/// new one gets the next number, and a number that went away is never handed out again (so an old id
+/// either still means the same element or means nothing, never a different one).
+pub struct IdMemory {
+    url: String,
+    by_node: HashMap<i64, u32>,
+    next: u32,
+}
+
+impl IdMemory {
+    pub fn of(p: &Reformed) -> Self {
+        Self { url: p.url.clone(), by_node: p.elements.iter().map(|e| (e.backend_node_id, e.id)).collect(), next: p.next_id }
+    }
 }
 
 struct Ctx<'a> {
@@ -142,6 +162,10 @@ struct Ctx<'a> {
     origin: String,
     regions: Vec<Region>,
     elements: Vec<Element>,
+    /// ids the same page gave its elements last time (backend node -> id), and the ones given now
+    prior_ids: HashMap<i64, u32>,
+    used_ids: std::collections::HashSet<u32>,
+    next_id: u32,
     /// element id attribute -> node
     ids: HashMap<&'a str, usize>,
     /// form control node -> the <label> node that names it
@@ -153,7 +177,8 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc, vision: bool) -> Self {
+    pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc, vision: bool, prior: Option<IdMemory>) -> Self {
+        let (prior_ids, next_id) = prior.map_or((HashMap::new(), 1), |m| (m.by_node, m.next.max(1)));
         let t = Tree::new(snap, doc);
         let n = t.n;
         let len = n.node_type.len();
@@ -208,6 +233,9 @@ impl<'a> Ctx<'a> {
             },
             regions: Vec::new(),
             elements: Vec::new(),
+            prior_ids,
+            used_ids: Default::default(),
+            next_id,
             ids: HashMap::new(),
             label_of_control: HashMap::new(),
             upload_zone: HashMap::new(),
@@ -251,6 +279,7 @@ impl<'a> Ctx<'a> {
             challenge,
             has_password: self.has_password,
             elements: self.elements,
+            next_id: self.next_id,
             node_count,
         }
     }

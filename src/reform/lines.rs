@@ -110,11 +110,19 @@ impl<'a> Ctx<'a> {
     }
 
     pub(super) fn add_element(&mut self, i: usize, kind: &'static str, label: &str) -> u32 {
-        let id = self.elements.len() as u32 + 1;
+        let backend = self.n.backend_node_id[i];
+        let id = match self.prior_ids.get(&backend) {
+            Some(&old) if !self.used_ids.contains(&old) => old,
+            _ => {
+                self.next_id += 1;
+                self.next_id - 1
+            }
+        };
+        self.used_ids.insert(id);
         self.els_in_line += 1;
         self.elements.push(Element {
             id,
-            backend_node_id: self.n.backend_node_id[i],
+            backend_node_id: backend,
             kind,
             label: label.to_string(),
             rect: self.bounds(i).filter(|b| b.len() >= 4).map_or([0.0; 4], |b| [b[0], b[1], b[2], b[3]]),

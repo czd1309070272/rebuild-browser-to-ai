@@ -57,6 +57,9 @@ pub struct Session {
     /// every page target we have seen, so new ones (target=_blank, window.open) stand out
     known: HashSet<String>,
     elements: Vec<Element>,
+    /// tab whose page `last` shows: ids carry over to the next snapshot only within that tab and
+    /// that document (empty after a navigation by aib, which starts the numbering again)
+    ids_sid: String,
     /// latest reformed page (the MCP layer paginates / expands regions from this)
     pub last: Option<Reformed>,
     mode: Mode,
@@ -141,7 +144,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default() })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), ids_sid: String::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default() })
     }
 
     // ---------- tabs ----------

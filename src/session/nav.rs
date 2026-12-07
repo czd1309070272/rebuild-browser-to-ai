@@ -51,6 +51,7 @@ impl Session {
     }
 
     pub async fn goto(&mut self, url: &str) -> Result<()> {
+        self.ids_sid.clear(); // a page opened on purpose is numbered from 1 again
         let mut ev = self.cdp().subscribe();
         let r = self.cdp().send("Page.navigate", json!({"url": url}), self.s()).await?;
         let v: Value = serde_json::from_str(r.get())?;
@@ -87,9 +88,13 @@ impl Session {
         }
         let snapshot = t.elapsed();
         let t = Instant::now();
-        let page = reform::reform(&snap, crate::vision::enabled()).context("empty snapshot")?;
+        // an element that is still on the page keeps its id (what a reply said stays true); only
+        // what is new gets a new number
+        let prior = self.last.as_ref().filter(|_| self.ids_sid == self.sid).map(reform::IdMemory::of);
+        let page = reform::reform(&snap, crate::vision::enabled(), prior).context("empty snapshot")?;
         let reform = t.elapsed();
         self.elements = page.elements.clone();
+        self.ids_sid = self.sid.clone();
         self.last = Some(page);
         Ok(Timings { snapshot, reform })
     }
