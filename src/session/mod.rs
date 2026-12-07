@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use tokio::{sync::broadcast::Receiver, time::timeout};
 
+mod check;
 mod input;
 mod js;
 mod launch;

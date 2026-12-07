@@ -268,6 +268,15 @@ sign-ins and cookies from it are not kept",
             }
             return if name == "console" { Ok(dev::console(s, args)) } else { dev::network(s, args).await };
         }
+        "check" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("check is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            if s.last.is_none() {
+                return Err(anyhow!("no page loaded; call open first"));
+            }
+            return dev::check(s, args).await;
+        }
         "screenshot" => {
             if !crate::vision::enabled() {
                 return Err(anyhow!("screenshots are not available here: the text view is the only view"));

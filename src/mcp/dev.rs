@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::session::record::{Console, Req};
+use anyhow::bail;
 
 /// Lines listed in a reply before the rest is summed up.
 const RECEIPT_LINES: usize = 6;
@@ -108,6 +109,100 @@ pub(super) fn receipt(s: &mut Session) -> Option<String> {
         lines.push(format!("  ({warnings} console warning{}: call console)", if warnings > 1 { "s" } else { "" }));
     }
     Some(format!("[dev] {} since the last reply:\n{}", head.join(", "), lines.join("\n")))
+}
+
+/// `"text"`, cut to a readable length.
+fn q(s: &str) -> String {
+    let s = if s.chars().count() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s.to_string() };
+    format!("\"{s}\"")
+}
+
+fn norm(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn yes(b: bool) -> &'static str {
+    if b { "yes" } else { "no" }
+}
+
+/// The `check` tool: assertions with a definite answer and the actual value, so nothing has to be
+/// judged from a picture. Element expectations need `id`; page ones (`url`, `title`, `has_text`,
+/// `no_text`) do not.
+pub(super) async fn check(s: &mut Session, args: &Value) -> Result<String> {
+    let id = args["id"].as_u64().map(|n| n as u32);
+    let has = |k: &str| !args[k].is_null();
+    let on_element = ["text", "value", "checked", "visible", "enabled", "focused", "valid"].iter().any(|k| has(k));
+    let on_page = ["url", "title", "has_text", "no_text"].iter().any(|k| has(k));
+    if !on_element && !on_page {
+        bail!("nothing to check: give at least one of text, value, checked, visible, enabled, focused, valid (with id) or url, title, has_text, no_text");
+    }
+    if on_element && id.is_none() {
+        bail!("text, value, checked, visible, enabled, focused and valid are about an element: give its id");
+    }
+    s.wait_idle().await;
+    let mut rows: Vec<(bool, String)> = Vec::new();
+    if on_element {
+        let id = id.unwrap();
+        let who = s.element(id).map(|e| format!("[{id} {}: {}]", e.kind, e.label)).unwrap_or_else(|| format!("[{id}]"));
+        let f = s.probe(id).await?;
+        let mut row = |ok: bool, what: &str, want: String, got: String| {
+            rows.push((ok, if ok { format!("PASS {who} {what} {want}") } else { format!("FAIL {who} {what}: expected {want}, actual {got}") }));
+        };
+        if let Some(want) = args["text"].as_str() {
+            let (got, want) = (f["text"].as_str().unwrap_or(""), norm(want));
+            let exact = args["exact"].as_bool() == Some(true);
+            let ok = if exact { got == want } else { got.contains(&want) };
+            row(ok, if exact { "text is" } else { "text contains" }, q(&want), q(got));
+        }
+        if let Some(want) = args["value"].as_str() {
+            let got = f["value"].as_str();
+            match got {
+                None => row(false, "value", q(want), "(not a field: it has no value)".into()),
+                Some(g) if g.starts_with('\0') => row(false, "value", q(want), format!("(password, {} chars: its value is not read)", g.trim_start_matches("\0password:"))),
+                Some(g) => {
+                    let shown = f["shown"].as_str().unwrap_or("");
+                    row(g == want || (!shown.is_empty() && shown == want), "value is", q(want), if shown.is_empty() || shown == g { q(g) } else { format!("{} (shown as {})", q(g), q(shown)) });
+                }
+            }
+        }
+        for (k, key) in [("checked", "checked"), ("visible", "visible"), ("enabled", "enabled"), ("focused", "focused"), ("valid", "valid")] {
+            if let Some(want) = args[k].as_bool() {
+                match f[key].as_bool() {
+                    None => row(false, k, yes(want).into(), format!("(not applicable to a {})", f["tag"].as_str().unwrap_or("this element"))),
+                    Some(got) => {
+                        let why = if k == "valid" && !got { format!(" ({})", f["message"].as_str().unwrap_or("")) } else { String::new() };
+                        row(got == want, &format!("{k} is"), yes(want).into(), format!("{}{why}", yes(got)));
+                    }
+                }
+            }
+        }
+    }
+    if on_page {
+        let f = s.page_facts().await?;
+        let (url, title, text) = (f["url"].as_str().unwrap_or(""), f["title"].as_str().unwrap_or(""), f["text"].as_str().unwrap_or(""));
+        let mut row = |ok: bool, what: &str, want: String, got: String| {
+            rows.push((ok, if ok { format!("PASS page {what} {want}") } else { format!("FAIL page {what}: expected {want}, actual {got}") }));
+        };
+        if let Some(w) = args["url"].as_str() {
+            row(url.contains(w), "url contains", q(w), q(url));
+        }
+        if let Some(w) = args["title"].as_str() {
+            row(title.contains(w), "title contains", q(w), q(title));
+        }
+        if let Some(w) = args["has_text"].as_str() {
+            let w = norm(w);
+            row(text.contains(&w), "shows the text", q(&w), "(not found on the page)".into());
+        }
+        if let Some(w) = args["no_text"].as_str() {
+            let w = norm(w);
+            let at = text.find(&w);
+            let near = at.map(|i| text[i.saturating_sub(30)..].chars().take(100).collect::<String>()).unwrap_or_default();
+            row(at.is_none(), "does not show the text", q(&w), format!("found: …{}…", norm(&near)));
+        }
+    }
+    let failed = rows.iter().filter(|(ok, _)| !ok).count();
+    let head = if failed == 0 { format!("PASS: {} of {} checks", rows.len(), rows.len()) } else { format!("FAIL: {failed} of {} checks failed", rows.len()) };
+    Ok(format!("{head}\n{}", rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n")))
 }
 
 fn level_ok(filter: &str, c: &Console) -> bool {
