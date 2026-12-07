@@ -25,6 +25,7 @@ fn short_url(url: &str, page_host: &str) -> String {
 fn outcome(r: &Req) -> String {
     match (&r.status, &r.error) {
         (_, Some(e)) if !r.canceled => e.clone(),
+        (_, Some(e)) if e.starts_with("skipped") => e.clone(),
         (_, Some(_)) => "canceled".into(),
         (Some(s), None) => s.to_string(),
         (None, None) => "pending".into(),

@@ -172,9 +172,12 @@ impl Log {
                 let id = v["requestId"].as_str().unwrap_or("").to_string();
                 let ts = v["timestamp"].as_f64().unwrap_or(0.0);
                 if let Some(q) = self.req_mut(&sid, &id) {
-                    let why = v["blockedReason"].as_str().map(|b| format!("blocked: {b}")).or_else(|| v["errorText"].as_str().map(str::to_string));
+                    // "inspector" = blocked through the protocol, i.e. by aib itself (fonts and
+                    // images it skips to be fast): not something the page got wrong
+                    let own = v["blockedReason"].as_str() == Some("inspector");
+                    let why = if own { Some("skipped by aib".to_string()) } else { v["blockedReason"].as_str().map(|b| format!("blocked: {b}")).or_else(|| v["errorText"].as_str().map(str::to_string)) };
                     q.error = Some(why.unwrap_or_else(|| "failed".into()));
-                    q.canceled = v["canceled"].as_bool().unwrap_or(false);
+                    q.canceled = own || v["canceled"].as_bool().unwrap_or(false);
                     q.ms = Some(((ts - q.started).max(0.0) * 1000.0) as u64);
                 }
             }
@@ -336,5 +339,8 @@ mod tests {
         l.event("Network.requestWillBeSent", s.clone(), &json!({"requestId": "2", "timestamp": 11.0, "request": {"url": "http://h/x", "method": "GET"}}));
         l.event("Network.loadingFailed", s.clone(), &json!({"requestId": "2", "timestamp": 11.1, "errorText": "net::ERR_ABORTED", "canceled": true}));
         assert!(!l.net[1].failed(), "a cancel is not a failure");
+        l.event("Network.requestWillBeSent", s.clone(), &json!({"requestId": "3", "timestamp": 12.0, "request": {"url": "http://x/f.woff2", "method": "GET"}, "type": "Font"}));
+        l.event("Network.loadingFailed", s.clone(), &json!({"requestId": "3", "timestamp": 12.0, "errorText": "net::ERR_BLOCKED_BY_CLIENT", "blockedReason": "inspector"}));
+        assert!(!l.net[2].failed(), "what aib itself skips is not a failure");
     }
 }
