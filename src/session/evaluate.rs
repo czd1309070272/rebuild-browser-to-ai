@@ -94,7 +94,7 @@ private network addresses, and hosts listed in AIB_DEV_HOSTS). This page is {}",
         })
     }
 
-    async fn call_json(&self, method: &str, params: Value) -> Result<Value> {
+    pub(super) async fn call_json(&self, method: &str, params: Value) -> Result<Value> {
         let r = self.cdp().send(method, params, self.s()).await?;
         Ok(serde_json::from_str(r.get())?)
     }

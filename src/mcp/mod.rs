@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 mod dev;
+mod flow;
 mod render;
 mod shot;
 mod steps;
@@ -203,8 +204,23 @@ async fn call(session: &mut Option<Session>, name: &str, args: &Value) -> Result
     call_one(session, name, args).await
 }
 
-/// One tool call (`steps` runs several of these).
+/// One tool call (`steps` runs several of these). In dev mode a call that worked is also written
+/// down as test code (see `export_test`); the locator of the element is worked out first, because
+/// the page changes under the action.
 async fn call_one(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
+    if !crate::dev::enabled() || !flow::wants(name) {
+        return call_inner(session, name, args).await;
+    }
+    let pre = match session.as_mut() {
+        Some(s) => flow::pre(s, name, args).await,
+        None => Default::default(),
+    };
+    let out = call_inner(session, name, args).await?;
+    flow::record(name, args, &out, &pre);
+    Ok(out)
+}
+
+async fn call_inner(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
     let mut temp_note: Option<&str> = None;
     if session.is_none() {
         let mode = if std::env::var("AIB_HEADED").is_ok_and(|v| v == "1") { Mode::Visible } else { Mode::Headless };
@@ -302,6 +318,29 @@ sign-ins and cookies from it are not kept",
             let _ = s.snapshot().await;
             let tail = dev::receipt(s).map(|r| format!("\n\n{r}")).unwrap_or_default();
             return Ok(format!("{r}{tail}"));
+        }
+        "storage" | "perf" | "a11y" | "visual_diff" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("{name} is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            if name == "visual_diff" && !crate::vision::enabled() {
+                return Err(anyhow!("visual_diff is not available here: it needs the picture view (AIB_VISION=1)"));
+            }
+            if s.last.is_none() {
+                return Err(anyhow!("no page loaded; call open first"));
+            }
+            return match name {
+                "storage" => dev::storage(s, args).await,
+                "perf" => s.dev_perf().await,
+                "a11y" => s.dev_a11y().await,
+                _ => dev::visual_diff(s, args).await,
+            };
+        }
+        "export_test" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("export_test is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            return flow::export(args);
         }
         "evaluate" | "emulate" => {
             if !crate::dev::enabled() {

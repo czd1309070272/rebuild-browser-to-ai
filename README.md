@@ -83,6 +83,11 @@ cargo build --release
 | `steps` | 仅 `AIB_DEV=1`。一次提交一串调用（每步 `{tool, …该工具的参数}`），按顺序执行，遇到失败（报错、`check` 的 FAIL、`wait_for` 的 TIMEOUT）就停，并说明在第几步、当时页面是什么样。最后一步给完整回复，前面每步只有一行。执行前先检查整个列表；最多 30 步、180 秒 |
 | `evaluate` | 仅 `AIB_DEV=1`，且只在自己的主机上（`localhost`、回环、`*.localhost`、`*.test`、私有网段、`AIB_DEV_HOSTS`），其他站点拒绝。在页面里跑一段脚本并返回值，用来读界面上看不到的应用状态（store、全局变量、localStorage）。支持顶层 `await`，返回的 promise 会等；字符串原样返回，其余是 JSON（DOM 节点、函数、Map、Set、循环引用都有描述，不会失败）；抛错或 reject 返回错误信息和位置；`timeout` 默认 10 秒，最多 25 秒 |
 | `emulate` | 仅 `AIB_DEV=1`。改变页面看到的环境：`viewport`（mobile / tablet / laptop / desktop，或 `width`+`height`）、`color_scheme`、`reduced_motion`、`network`（offline / slow-3g / fast-3g / 4g，或 `latency_ms`+`download_kbps`）、`cpu_slowdown`、`geolocation`、`timezone`、`locale`。没提到的保持原样，`reset` 全部清除；对后续页面和新标签页一直有效。回复里写明页面实际看到了什么（尺寸、配色、时区…）。不改 User-Agent |
+| `export_test` | 仅 `AIB_DEV=1`。把本次会话里成功的操作导出成 Playwright 脚本（`name`、`from`=`start`/`last_open`、`base_url`、`clear`）。定位器优先 test id，其次角色+名称、placeholder、id，最后才是 CSS（标为不稳）；`check` / `wait_for` / `visual_diff` 只有通过的才写入；密码一律写成 `process.env.TEST_PASSWORD`，值不会进脚本 |
+| `storage` | 仅 `AIB_DEV=1`，且只在自己的主机上。cookie（含 flags）、localStorage、sessionStorage；名字像 token / secret / password / session 的值默认隐藏，`reveal=true` 才显示；可按 `kind`、`contains` 过滤 |
+| `perf` | 仅 `AIB_DEV=1`。TTFB、FCP、LCP、CLS（标 good / needs improvement / poor）、按类型的请求数和字节、DOM 节点数、JS 堆 |
+| `a11y` | 仅 `AIB_DEV=1`。静态无障碍检查（图片 alt、控件名称、语言、标题、层级、重复 id、tabindex、目标尺寸、对比度），按影响程度排序；不是完整审计 |
+| `visual_diff` | 仅 `AIB_VISION=1` 且 `AIB_DEV=1`。与基线图比对，只报告变了的百分比和区域（CSS px），不返回图片；`action=save` 存基线（默认 `./aib-baselines`，可用 `AIB_BASELINE_DIR`），`full_page`、`threshold`、`max_diff_percent`；变化处标红写到 `<name>.diff.png` |
 | `network` | 仅 `AIB_DEV=1`。页面发出的请求：方法、地址、状态、耗时、大小，失败的标 `!!`。带 `id` 看单个请求的完整头部（密钥已隐藏）和响应体（仅限自己的主机） |
 
 元素编号在每次操作后都会变，始终使用最近一次返回的编号。
@@ -98,6 +103,8 @@ cargo build --release
 - **一串操作用 `steps`**：`[{open}, {click}, {check}, …]` 一次提交一次返回，前面的步骤每步一行（落在哪、页面有没有报错），失败就停在那一步，并附上当时的页面，不用再追问"现在什么样"。
 - **读应用状态用 `evaluate`**（仅自己的主机）：`evaluate expression="localStorage.getItem('token') !== null"`、`await fetch('/api/me').then(r => r.json())`。它能读页面能读的一切，所以只对你自己的开发服务开放，别人的网站一律拒绝。
 - **测响应式和弱网用 `emulate`**：`emulate viewport=mobile color_scheme=dark network=slow-3g`，设置一直有效直到改掉。回复里写"页面看到的是 375x812、深色、…"；页面缺少 `<meta name="viewport">` 时会提示，因为手机会按 980 px 宽排版再缩小，移动端样式不会出现。
+- **留下回归测试用 `export_test`**：探索完调用一次，得到可直接放进 Playwright 项目的脚本。
+- **审计用 `storage`、`perf`、`a11y`**：看存储（密钥类的值默认隐藏）、性能指标和无障碍问题；`visual_diff` 用基线图查布局回归，只报告变化的区域。
 - **点不了会说原因**：每次 `click` 之后，如果元素被禁用、被遮挡、`pointer-events:none`、隐藏或在视口外，回复里会说明是哪一种、遮挡的是谁。`inspect` 看细节。
 - **`check`** 把"看起来对不对"变成确定的判断：`check id=5 value="a@b.com"` 不对时直接回 `actual "a@b.c"`，不用截图。
 - 响应体只对"自己的主机"开放：`localhost`、回环地址、`*.localhost`、`*.test`、私有网段，以及 `AIB_DEV_HOSTS`（逗号分隔）里列出的。`Authorization`、`Cookie` 等头一律隐藏。

@@ -57,7 +57,11 @@ impl Session {
         if let Some(e) = v.get("errorText").and_then(|e| e.as_str()) {
             bail!("navigation failed: {e}");
         }
-        wait_loaded(&mut ev, &self.sid, Duration::from_secs(20)).await;
+        // a change of the #fragment (or a pushState-style route) stays in the same document: the
+        // browser answers without a loader id and no load event ever comes, so do not wait for one
+        if v.get("loaderId").is_some() {
+            wait_loaded(&mut ev, &self.sid, Duration::from_secs(20)).await;
+        }
         settle(self.cdp(), self.s()).await;
         self.wait_content().await;
         self.wait_loaders().await;

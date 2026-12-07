@@ -181,6 +181,28 @@ pub(super) async fn wait_for(s: &mut Session, args: &Value) -> Result<String> {
     Ok(format!("{head}\n{}", w.rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n")))
 }
 
+/// The `storage` tool: cookies and web storage of the page (own hosts only).
+pub(super) async fn storage(s: &mut Session, args: &Value) -> Result<String> {
+    let kind = args["kind"].as_str().unwrap_or("all");
+    if !["all", "cookies", "local", "session"].contains(&kind) {
+        bail!("kind must be all, cookies, local or session, got {kind:?}");
+    }
+    s.dev_storage(kind, args["contains"].as_str().unwrap_or(""), args["reveal"].as_bool() == Some(true)).await
+}
+
+/// The `visual_diff` tool: save a baseline picture of the page, or say what changed since.
+pub(super) async fn visual_diff(s: &mut Session, args: &Value) -> Result<String> {
+    let name = args["name"].as_str().ok_or_else(|| anyhow!("missing string `name` (the baseline's name, like home-desktop)"))?;
+    let save = match args["action"].as_str().unwrap_or("compare") {
+        "compare" => false,
+        "save" => true,
+        other => bail!("action must be compare or save, got {other:?}"),
+    };
+    let threshold = args["threshold"].as_u64().unwrap_or(6).min(255) as u32;
+    let max = args["max_diff_percent"].as_f64().unwrap_or(0.0).clamp(0.0, 100.0);
+    s.dev_visual(name, save, args["full_page"].as_bool() == Some(true), threshold, max).await
+}
+
 /// The `evaluate` tool: run a script in the page and return its value. Own hosts only.
 pub(super) async fn evaluate(s: &mut Session, args: &Value) -> Result<String> {
     let expr = args["expression"].as_str().filter(|e| !e.trim().is_empty()).ok_or_else(|| anyhow!("missing string `expression` (the script to run in the page)"))?;

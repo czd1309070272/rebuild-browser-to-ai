@@ -8,18 +8,21 @@ use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use tokio::{sync::broadcast::Receiver, time::timeout};
 
+mod audit;
 mod check;
 mod emulate;
 mod evaluate;
 mod input;
 mod js;
 mod launch;
+mod locator;
 mod nav;
 pub mod record;
 mod shot;
 mod site;
 mod tabs;
 mod target;
+mod visual;
 mod wait;
 mod waitfor;
 

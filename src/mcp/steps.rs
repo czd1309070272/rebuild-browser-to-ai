@@ -14,11 +14,11 @@ const NOT_IN_STEPS: [&str; 4] = ["steps", "screenshot", "click_at", "handoff"];
 
 /// Tools whose reply is a verdict, not a page: shown in full when they fail.
 fn is_verdict(tool: &str) -> bool {
-    matches!(tool, "check" | "wait_for")
+    matches!(tool, "check" | "wait_for" | "visual_diff")
 }
 
 fn failed_verdict(tool: &str, out: &str) -> bool {
-    is_verdict(tool) && (out.starts_with("FAIL") || out.starts_with("TIMEOUT"))
+    is_verdict(tool) && (out.starts_with("FAIL") || out.starts_with("TIMEOUT") || out.starts_with("DIFF"))
 }
 
 /// The arguments of a step as a short line: `{"target":{"text":"Save"}}`.

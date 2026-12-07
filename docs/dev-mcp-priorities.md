@@ -118,13 +118,27 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 - 注意：这台机器的无头浏览器默认就报告深色、中文、`maxTouchPoints>0`，所以"页面看到的"一行里这些是浏览器本来的样子，不是遗留的设置。
 - 未做：用户代理（有意不做）、设备像素以外的传感器（方向、陀螺仪）、按请求的限速规则。
 
-### P3：之后再说
+### P3：之后再做（已完成，`AIB_DEV=1`）
 
-**10. 把探索过的流程导出成可重放的测试**（例如生成 Playwright 脚本）。价值很大：AI 探索一次，留下回归测试。但依赖 3、5、6 先稳定，所以放后面。
+**10. `export_test`**（已做）：把本次会话里成功的操作导出成 Playwright 脚本。AI 探索一次，留下回归测试。
+- 每个成功的动作在执行前记下元素的定位信息，按优先级生成定位器：test id > 角色+名称（重名加 `.nth(i)`，标为不稳）> placeholder > 非自动生成的 id > CSS 路径（标为不稳）。
+- `check`、`wait_for`、`visual_diff` 只有 PASS 时才写入，变成 `expect(...)`；`emulate` 变成 `setViewportSize` / `emulateMedia` / `setOffline` 等，时区、语言、移动端等放进 `test.use({...})`。
+- 密码框永远写成 `process.env.TEST_PASSWORD ?? ''`，值不会进脚本（包括用 `target` 定位时）。`evaluate`、`click_at`、切换标签页写成注释。
+- 参数：`name`、`from`（`start` | `last_open`）、`base_url`、`clear`。
+- 未做：把脚本直接写到文件、导出 `steps` 的失败分支。
 
-**11. 视觉对比**：与基线图做像素差异，只报告变了的区域和位置，不把整图交给模型。只在开启视觉时提供，用来查布局回归。
+**11. `visual_diff`**（已做，需 `AIB_VISION=1` 和 `AIB_DEV=1`）：与基线图做像素对比，只报告变了的百分比和区域（CSS px），不把图交给模型。
+- `action=save` 保存基线，默认存到 `./aib-baselines`，可用 `AIB_BASELINE_DIR` 改；名字只能是文件名（字母数字 `.` `_` `-`）。
+- 对比在页面里完成（不引入图像库），变化的 16 px 格子连成区域；写出 `<name>.diff.png`（红色标记）。尺寸不同只报告、不比较。参数 `full_page`、`threshold`（每通道容差，默认 6）、`max_diff_percent`。
+- 在 `steps` 里 `DIFF` 会停下；导出时 PASS 的对比变成 `toHaveScreenshot`。
 
-**12. 其他**：Cookie 和存储读取、性能指标（LCP、CLS）、无障碍检查。
+**12. `storage`、`perf`、`a11y`**（已做）：
+- `storage`（仅自己的主机）：cookie（含 flags）、localStorage、sessionStorage；名字像 token、secret、password、auth、session、jwt、key、csrf 等的值默认隐藏，`reveal=true` 才显示。可按 `kind`、`contains` 过滤。
+- `perf`：TTFB、FCP、LCP、CLS（标 good / needs improvement / poor）、按类型的请求数和字节、DOM 节点数、JS 堆。
+- `a11y`：自带的静态检查（图片 alt、控件名称、语言、标题、层级、重复 id、tabindex、目标尺寸、对比度等），按影响程度排序，并明说"不是完整审计"。
+- 未做：IndexedDB、Service Worker 缓存、Lighthouse 级别的评分。
+
+**顺带修复**：只改 `#fragment` 的 `open`（单页应用的 hash 路由）原来要等满 20 秒，因为同一文档内的跳转永远不会触发 load 事件；现在不再等，0.01 秒返回。
 
 ## 安全边界
 
