@@ -67,7 +67,7 @@ Add it to your MCP client. For Claude Code, a project-level `.mcp.json` looks li
 | `fill` | Fill several fields in one call: text, selects, custom dropdowns, checkboxes, radios, switches, file inputs |
 | `upload` | Give files to a file input or an upload / drop area |
 | `tab` | List, switch or close tabs (links that open new tabs are followed automatically) |
-| `screenshot` | An image of the viewport, for graphics, canvas or odd layouts |
+| `screenshot` | Only with `AIB_VISION=1` (for models that can look at pictures). An image of the viewport, or of one element by `id` (canvas, undescribed image, icon-only control). |
 | `handoff` | Show the current page to the user in a visible window (login, 2FA, captcha, payment confirmation) |
 | `resume` | Go back to automation after the user is done, keeping the login |
 | `clear_site` | Forget one site: its cookies and stored data (only on the user's request) |
@@ -114,6 +114,7 @@ aib clear [site] [-y]   forget one site, or the whole profile
 | Variable | Meaning |
 |---|---|
 | `AIB_CHROME` | Path to the Chrome / Edge executable |
+| `AIB_VISION=1` | The model can look at pictures: offer `screenshot`, load pictures in the headless view, and mark what only a picture shows (`[3 canvas ...]`, `[5 image 300x150: no description]`, `[7 click: icon only]`). Off by default: the text view is the only view and no hint mentions a screenshot |
 | `AIB_PROFILE` | `temp` for a throwaway profile, or a directory to use instead of the default |
 | `AIB_HEADED=1` | Start visible instead of headless |
 | `AIB_HEADED_SITES` | File listing hosts that need a window, or `off` |

@@ -73,9 +73,11 @@ const MAX_LABEL: usize = 120;
 const MAX_HREF: usize = 60;
 const MAX_CLICK_LABEL: usize = 80;
 
-pub fn reform(snap: &Snapshot) -> Option<Reformed> {
+/// `vision`: the model can look at pictures, so say where the text view falls short (drawn content,
+/// pictures without a description, icon-only controls) and give those places ids to look at.
+pub fn reform(snap: &Snapshot, vision: bool) -> Option<Reformed> {
     let doc = snap.documents.first()?;
-    let r = Ctx::new(snap, doc);
+    let r = Ctx::new(snap, doc, vision);
     Some(r.run())
 }
 
@@ -83,6 +85,10 @@ struct Ctx<'a> {
     t: Tree<'a>,
     clickable: Vec<bool>,
     doc: &'a Doc,
+    /// the reader can look at pictures: mark what only a picture shows
+    vision: bool,
+    /// how many such marks were added (they are capped so a picture-heavy page stays readable)
+    hints: usize,
     // output state
     /// the page's lines in order; regions are collapsed to placeholders
     lines: Vec<Line>,
@@ -140,7 +146,7 @@ struct Ctx<'a> {
 }
 
 impl<'a> Ctx<'a> {
-    pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc) -> Self {
+    pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc, vision: bool) -> Self {
         let t = Tree::new(snap, doc);
         let n = t.n;
         let len = n.node_type.len();
@@ -156,6 +162,8 @@ impl<'a> Ctx<'a> {
             t,
             clickable,
             doc,
+            vision,
+            hints: 0,
             lines: Vec::new(),
             view: Vec::new(),
             node_now: 0,

@@ -103,7 +103,10 @@ pub async fn serve() -> Result<()> {
                 }
                 let shot = if ok && name == "screenshot" {
                     match session.as_ref() {
-                        Some(s) => s.screenshot().await,
+                        Some(s) => match args["id"].as_u64() {
+                            Some(id) => s.screenshot_of(id as u32).await,
+                            None => s.screenshot().await,
+                        },
                         None => None,
                     }
                 } else {
@@ -244,10 +247,16 @@ sign-ins and cookies from it are not kept",
         }
         "handoff" | "resume" | "find" | "outline" => {}
         "screenshot" => {
+            if !crate::vision::enabled() {
+                return Err(anyhow!("screenshots are not available here: the text view is the only view"));
+            }
             if s.last.is_none() {
                 return Err(anyhow!("no page loaded; call open first"));
             }
-            return Ok("Screenshot of the current viewport. Pictures are not loaded in the headless view (for speed), so they appear blank; text, layout and controls are real.".into());
+            return Ok(match args["id"].as_u64() {
+                Some(id) => format!("Screenshot of element {id}."),
+                None => "Screenshot of the current viewport.".into(),
+            });
         }
         "expand" => {
             region = Some(uint("region")?);

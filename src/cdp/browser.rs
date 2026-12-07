@@ -179,7 +179,11 @@ impl Browser {
         ]);
         match mode {
             Mode::Headless => {
-                cmd.args(["--headless=new", "--blink-settings=imagesEnabled=false"]);
+                cmd.arg("--headless=new");
+                // pictures only cost time, unless the reader can look at them
+                if !crate::vision::enabled() {
+                    cmd.arg("--blink-settings=imagesEnabled=false");
+                }
             }
             Mode::Background | Mode::Visible => {
                 // a window nobody looks at must not be throttled (it is the AI's view)

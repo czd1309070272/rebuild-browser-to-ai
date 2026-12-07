@@ -5,6 +5,7 @@ mod mcp;
 mod reform;
 mod session;
 mod sites;
+mod vision;
 
 use anyhow::{Result, bail};
 use session::Session;

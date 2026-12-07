@@ -5,15 +5,15 @@ use super::*;
 pub(super) fn tools() -> Value {
     let id = json!({"type": "integer", "description": "element id from the latest page text"});
     let budget = json!({"type": "integer", "description": "max characters (not bytes) per page of output (default 8000)"});
-    json!([
+    let all = json!([
         {"name": "open", "description": "Open a URL in the AI browser. Returns page 1 of the page as compact text; interactive elements carry numeric ids like [3 ...] used by click/type/select. Big landmarks (nav/aside/footer) are collapsed to one line: use expand. Long pages are paginated: use read with page.",
          "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "budget": budget}, "required": ["url"]}},
         {"name": "read", "description": "Read a page of the current document, or one section from outline (refreshes element ids; ids stay valid across pages).",
          "inputSchema": {"type": "object", "properties": {"page": {"type": "integer", "description": "1-based page number (default 1)"}, "section": {"type": "integer", "description": "section number from outline"}, "budget": budget}}},
         {"name": "find", "description": "Search the current page (including collapsed regions) for text and return only the matching lines with their section. Much cheaper than reading a long page to look for something. Content that loads lazily (comments, infinite lists) only exists after it has been scrolled into view.",
          "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "budget": budget}, "required": ["query"]}},
-        {"name": "screenshot", "description": "Image of what is on screen now. Use when the text view seems to miss something (graphics, canvas, iframes, odd layouts) or to check a visual state.",
-         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "screenshot", "description": "Picture of the page, for what the text cannot say: drawn content (canvas, charts, maps), pictures without a description, icon-only controls, odd layouts. With id it shows just that element (ids of canvas / image / icon-only marks in the page text work; any element id does), which is much cheaper than the whole viewport.",
+         "inputSchema": {"type": "object", "properties": {"id": id}}},
         {"name": "outline", "description": "List the headings of the current page with their sizes, numbered; then read section=N reads just that part. Use it on long pages.",
          "inputSchema": {"type": "object", "properties": {"budget": budget}}},
         {"name": "expand", "description": "Show a collapsed region (the 'expand region N' placeholders) from the current page.",
@@ -38,5 +38,10 @@ pub(super) fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"site": {"type": "string", "description": "host, e.g. example.com"}, "reason": {"type": "string", "description": "why, in a few words (shown back)"}}, "required": ["site", "reason"]}},
         {"name": "upload", "description": "Give files (paths on this computer) to a file input, an upload area ([n upload]) or a drop area ([n dropzone]: the files are dropped on it). Only upload files the user asked you to upload.",
          "inputSchema": {"type": "object", "properties": {"id": id, "paths": {"type": "array", "items": {"type": "string"}}, "budget": budget}, "required": ["id", "paths"]}}
-    ])
+    ]);
+    // the screenshot tool exists only where the model can look at pictures
+    if crate::vision::enabled() {
+        return all;
+    }
+    Value::Array(all.as_array().into_iter().flatten().filter(|t| t["name"] != "screenshot").cloned().collect())
 }

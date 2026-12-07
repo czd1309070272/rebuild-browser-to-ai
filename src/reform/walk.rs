@@ -3,6 +3,10 @@
 use super::*;
 
 /// Max height (CSS px) of a fixed/sticky box treated as pinned chrome: half the 800px viewport.
+/// Marks for what only a picture shows, per page; smallest picture worth one; biggest icon.
+pub(super) const HINTS_MAX: usize = 24;
+pub(super) const IMG_HINT_MIN: f64 = 80.0;
+pub(super) const ICON_MAX: f64 = 80.0;
 pub(super) const PINNED_MAX_H: f64 = 400.0;
 
 impl<'a> Ctx<'a> {
@@ -232,6 +236,9 @@ impl<'a> Ctx<'a> {
                             label = format!("{label} {l}");
                         }
                     }
+                    if label.trim().is_empty() && self.vision {
+                        label = "icon only".to_string();
+                    }
                     let id = self.add_element(i, "button", &label);
                     self.put(&format!(" [{id} button: {label}] "));
                     return;
@@ -285,6 +292,16 @@ impl<'a> Ctx<'a> {
                         let alt = alt.trim();
                         if !alt.is_empty() {
                             self.put(&format!(" [img: {alt}] "));
+                            return;
+                        }
+                    }
+                    // a picture with no description: only looking at it tells what it shows
+                    if self.vision && self.hints < HINTS_MAX {
+                        if let Some(b) = self.bounds(i).filter(|b| b.len() >= 4 && b[2] >= IMG_HINT_MIN && b[3] >= IMG_HINT_MIN) {
+                            self.hints += 1;
+                            let what = format!("image {}x{}", b[2] as i64, b[3] as i64);
+                            let id = self.add_element(i, "image", &what);
+                            self.put(&format!(" [{id} {what}: no description] "));
                         }
                     }
                     return;
@@ -407,6 +424,16 @@ impl<'a> Ctx<'a> {
                         if block {
                             self.flush();
                         }
+                        return;
+                    }
+                }
+                // a small clickable with no words at all (an icon): visible only as a picture
+                if self.vision && self.hints < HINTS_MAX && !matches!(name, "body" | "html" | "a") && self.label_of(i, MAX_CLICK_LABEL, true).is_none_or(|l| l.trim().is_empty()) {
+                    if let Some(b) = self.bounds(i).filter(|b| b.len() >= 4 && (10.0..=ICON_MAX).contains(&b[2]) && (10.0..=ICON_MAX).contains(&b[3])) {
+                        let _ = b;
+                        self.hints += 1;
+                        let id = self.add_element(i, "click", "icon only");
+                        self.put(&format!(" [{id} click: icon only] "));
                         return;
                     }
                 }
@@ -562,7 +589,18 @@ impl<'a> Ctx<'a> {
             other => format!("{other} {w}x{h}"),
         };
         self.flush();
-        self.put(&format!("[{what}: embedded content not included as text; screenshot shows it]"));
+        if self.vision && self.hints < HINTS_MAX {
+            self.hints += 1;
+            let kind = match name {
+                "canvas" => "canvas",
+                "iframe" => "iframe",
+                _ => "embed",
+            };
+            let id = self.add_element(i, kind, &what);
+            self.put(&format!("[{id} {what}: not available as text; look at it with screenshot id={id}]"));
+        } else {
+            self.put(&format!("[{what}: embedded content not included as text]"));
+        }
         self.flush();
     }
 

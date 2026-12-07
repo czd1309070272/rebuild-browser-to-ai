@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// Biggest area of an element picture (CSS px per side), and the edge its image is scaled down to.
+const CLIP_MAX: f64 = 2400.0;
+const SHOT_EDGE: f64 = 1024.0;
+
 impl Session {
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
@@ -83,7 +87,7 @@ impl Session {
         }
         let snapshot = t.elapsed();
         let t = Instant::now();
-        let page = reform::reform(&snap).context("empty snapshot")?;
+        let page = reform::reform(&snap, crate::vision::enabled()).context("empty snapshot")?;
         let reform = t.elapsed();
         self.elements = page.elements.clone();
         self.last = Some(page);
@@ -110,6 +114,33 @@ impl Session {
     }
 
     /// JPEG of the current viewport and the CSS viewport width it was taken at.
+    /// A picture of one element, scrolled into view, long edge capped so it stays cheap.
+    pub async fn screenshot_of(&self, id: u32) -> Option<(Vec<u8>, f64)> {
+        use base64::Engine;
+        let [x, y, w, h] = self.element_box(id).await?;
+        if w < 1.0 || h < 1.0 {
+            return None;
+        }
+        // the box is relative to the viewport; the capture clip is relative to the page
+        let off = self.eval("[pageXOffset,pageYOffset]").await.ok()?;
+        let (ox, oy) = (off[0].as_f64().unwrap_or(0.0), off[1].as_f64().unwrap_or(0.0));
+        let (w, h) = (w.min(CLIP_MAX), h.min(CLIP_MAX));
+        let scale = (SHOT_EDGE / w.max(h)).min(1.0);
+        let r = self
+            .cdp()
+            .send(
+                "Page.captureScreenshot",
+                json!({"format": "jpeg", "quality": 70, "captureBeyondViewport": true,
+                       "clip": {"x": x + ox, "y": y + oy, "width": w, "height": h, "scale": scale}}),
+                self.s(),
+            )
+            .await
+            .ok()?;
+        let v: Value = serde_json::from_str(r.get()).ok()?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()?;
+        Some((bytes, w))
+    }
+
     pub async fn screenshot(&self) -> Option<(Vec<u8>, f64)> {
         use base64::Engine;
         let vw = self.eval("innerWidth").await.ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
