@@ -236,6 +236,16 @@ sign-ins and cookies from it are not kept",
         s.last_view.clear(); // a new view: the next scroll shows everything on screen again
         s.last_view_top = None;
     }
+    // dev mode: `target` (test id, selector, visible text) becomes the id of the page as it is now
+    let resolved: Option<(Value, String)> = if matches!(name, "click" | "type" | "select" | "upload" | "fill" | "check" | "inspect") {
+        dev::resolve_targets(s, args).await?
+    } else {
+        None
+    };
+    let (args, target_note) = match &resolved {
+        Some((a, n)) => (a, Some(n.clone())),
+        None => (args, None),
+    };
     let uint = |k: &str| args[k].as_u64().map(|v| v as u32).ok_or_else(|| anyhow!("missing integer `{k}`"));
     let string = |k: &str| args[k].as_str().map(str::to_owned).ok_or_else(|| anyhow!("missing string `{k}`"));
     let budget = args["budget"].as_u64().map(|b| b as usize).filter(|&b| b >= 500).unwrap_or_else(|| {
@@ -322,7 +332,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             ));
         }
         "click" => {
-            let id = uint("id")?;
+            let id = uint("id").map_err(|_| anyhow!("missing integer `id` (or a `target`)"))?;
             // dev mode: look at what is under the pointer before clicking, say so afterwards
             if crate::dev::enabled() {
                 if let Ok(d) = s.diagnose(id).await {
@@ -474,6 +484,9 @@ Sign-ins on {host} are gone; reload or open the site to continue."
 "));
             }
         }
+    }
+    if let Some(n) = target_note {
+        out = format!("({n})\n{out}");
     }
     if let Some(n) = fill_note {
         out = format!("({n})

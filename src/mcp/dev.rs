@@ -111,6 +111,44 @@ pub(super) fn receipt(s: &mut Session) -> Option<String> {
     Some(format!("[dev] {} since the last reply:\n{}", head.join(", "), lines.join("\n")))
 }
 
+/// Dev mode `target`: say which element is meant by what it is (test id, selector, visible text)
+/// rather than by a number that changes after every action. Returns the arguments with the
+/// targets replaced by element ids of the page as it is now, and a line saying what was picked.
+pub(super) async fn resolve_targets(s: &mut Session, args: &Value) -> Result<Option<(Value, String)>> {
+    let single = args.get("target").filter(|t| !t.is_null());
+    let in_fields = args["fields"].as_array().is_some_and(|f| f.iter().any(|f| f.get("target").is_some_and(|t| !t.is_null())));
+    if single.is_none() && !in_fields {
+        return Ok(None);
+    }
+    if !crate::dev::enabled() {
+        bail!("target is not available here: it needs development mode (AIB_DEV=1); use the element id");
+    }
+    let mut out = args.clone();
+    let mut notes: Vec<String> = Vec::new();
+    let mut fresh = true;
+    async fn pick(s: &mut Session, t: &Value, fresh: bool) -> Result<(u32, String)> {
+        let id = s.resolve_target(t, fresh).await?;
+        let who = s.element(id).map(|e| format!("[{id} {}: {}]", e.kind, e.label)).unwrap_or_else(|| format!("[{id}]"));
+        Ok((id, format!("target {t} → {who}")))
+    }
+    if let Some(t) = single {
+        let (id, note) = pick(s, t, std::mem::replace(&mut fresh, false)).await?;
+        out["id"] = json!(id);
+        out.as_object_mut().map(|o| o.remove("target"));
+        notes.push(note);
+    }
+    if let Some(fields) = out["fields"].as_array_mut() {
+        for f in fields.iter_mut() {
+            let Some(t) = f.get("target").filter(|t| !t.is_null()).cloned() else { continue };
+            let (id, note) = pick(s, &t, std::mem::replace(&mut fresh, false)).await?;
+            f["id"] = json!(id);
+            f.as_object_mut().map(|o| o.remove("target"));
+            notes.push(note);
+        }
+    }
+    Ok(Some((out, notes.join("\n"))))
+}
+
 /// `"text"`, cut to a readable length.
 fn q(s: &str) -> String {
     let s = if s.chars().count() > 80 { format!("{}…", s.chars().take(80).collect::<String>()) } else { s.to_string() };
@@ -137,7 +175,7 @@ pub(super) async fn check(s: &mut Session, args: &Value) -> Result<String> {
         bail!("nothing to check: give at least one of text, value, checked, visible, enabled, focused, valid (with id) or url, title, has_text, no_text");
     }
     if on_element && id.is_none() {
-        bail!("text, value, checked, visible, enabled, focused and valid are about an element: give its id");
+        bail!("text, value, checked, visible, enabled, focused and valid are about an element: give its id or a target");
     }
     s.wait_idle().await;
     let mut rows: Vec<(bool, String)> = Vec::new();

@@ -62,6 +62,41 @@ pub(super) fn tools() -> Value {
                 _ => true,
             })
             .cloned()
+            .map(|mut t| {
+                if dev {
+                    add_target(&mut t);
+                }
+                t
+            })
             .collect(),
     )
+}
+
+/// Dev mode: let an element be named by what it is instead of by its id (which changes after every
+/// action). `fill` takes it per field.
+fn add_target(t: &mut Value) {
+    let name = t["name"].as_str().unwrap_or("").to_string();
+    let target = json!({"type": "object", "description": "pick the element by what it is instead of by id, which changes after every action: exactly one of testid (data-testid / data-test / data-cy), css (a selector) or text (its visible label; an exact match wins over a partial one); optionally kind (button, link, input, toggle, select ...) and nth (1-based, in page order, when several match). More than one match without nth is an error that lists them.",
+        "properties": {"testid": {"type": "string"}, "css": {"type": "string"}, "text": {"type": "string"}, "kind": {"type": "string"}, "nth": {"type": "integer"}}});
+    let schema = &mut t["inputSchema"];
+    match name.as_str() {
+        "click" | "type" | "select" | "upload" | "inspect" | "check" => {
+            schema["properties"]["target"] = target;
+            if let Some(req) = schema["required"].as_array_mut() {
+                req.retain(|r| r.as_str() != Some("id"));
+            }
+            if name != "check" {
+                let d = t["description"].as_str().unwrap_or("").to_string();
+                t["description"] = json!(format!("{d} Give id or target."));
+            }
+        }
+        "fill" => {
+            let item = &mut schema["properties"]["fields"]["items"];
+            item["properties"]["target"] = target;
+            if let Some(req) = item["required"].as_array_mut() {
+                req.retain(|r| r.as_str() != Some("id"));
+            }
+        }
+        _ => {}
+    }
 }

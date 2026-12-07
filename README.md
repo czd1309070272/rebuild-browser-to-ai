@@ -89,6 +89,7 @@ cargo build --release
 
 - **每次回复都带一段 `[dev]`**：自上一条回复以来，页面抛了什么错、哪些请求失败了（方法、路径、状态码、耗时）；一切正常时只有一行 `no new errors`。
 - **`console` 和 `network`** 看细节，包括单个请求的响应体。
+- **按"是什么"定位**：`click`、`type`、`select`、`upload`、`inspect`、`check`（`fill` 每个字段）可以用 `target` 代替 `id`：`{"testid": "submit"}`、`{"text": "Sign in", "kind": "button"}`、`{"css": "li:last-child button"}`，重名时加 `nth`。每次对当前页面重新解析，重渲染后编号变了也找得到；多个匹配又没给 `nth` 时报错并列出候选。
 - **点不了会说原因**：每次 `click` 之后，如果元素被禁用、被遮挡、`pointer-events:none`、隐藏或在视口外，回复里会说明是哪一种、遮挡的是谁。`inspect` 看细节。
 - **`check`** 把"看起来对不对"变成确定的判断：`check id=5 value="a@b.com"` 不对时直接回 `actual "a@b.c"`，不用截图。
 - 响应体只对"自己的主机"开放：`localhost`、回环地址、`*.localhost`、`*.test`、私有网段，以及 `AIB_DEV_HOSTS`（逗号分隔）里列出的。`Authorization`、`Cookie` 等头一律隐藏。

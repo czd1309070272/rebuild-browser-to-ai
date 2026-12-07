@@ -17,6 +17,7 @@ pub mod record;
 mod shot;
 mod site;
 mod tabs;
+mod target;
 mod wait;
 
 pub use site::{site_host, site_port};

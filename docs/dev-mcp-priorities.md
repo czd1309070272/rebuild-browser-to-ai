@@ -71,7 +71,12 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 
 理由：开发时"按钮点不了"是高频问题，现在 AI 只能看图猜。
 
-**5. 稳定定位：不只靠每次都变的编号**
+**5. 稳定定位：不只靠每次都变的编号**（已做，`AIB_DEV=1`）
+- 实现：`click`、`type`、`select`、`upload`、`inspect`、`check` 都可以用 `target` 代替 `id`，`fill` 每个字段也可以。`target` 是 `{testid | css | text}` 三选一，可加 `kind`（button、link、input、toggle…）和 `nth`（从 1 起，按页面顺序）。
+- 每次都对当前页面重新取快照再解析，所以页面重渲染、编号变了，同一个 `target` 仍指向同一个东西。回复开头会写明选中了谁：`(target {...} → [6 button: Create account])`。
+- `testid` 认 `data-testid`、`data-test-id`、`data-test`、`data-cy`；落在 `span` 或包装层上时，取里面或外面最近的可交互元素。
+- `text` 精确匹配优先于部分匹配。多个匹配又没给 `nth` 时报错并列出候选，不猜；没有匹配时列出页面上现有的元素。
+- 未做：`role` 和 `within`（在某个区域内找）。`text` 已经能覆盖多数场景。
 - 按文本、角色、`data-testid`、CSS 选择器定位（`click target={"testid":"submit"}`）
 - 页面刷新或重渲染后依然能找到
 
