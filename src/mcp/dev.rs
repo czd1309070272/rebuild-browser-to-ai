@@ -1,0 +1,220 @@
+//! Dev mode replies: what an action broke (appended to every reply), and the `console` and
+//! `network` tools for the details.
+
+use super::*;
+use crate::session::record::{Console, Req};
+
+/// Lines listed in a reply before the rest is summed up.
+const RECEIPT_LINES: usize = 6;
+const LIST_DEFAULT: usize = 30;
+const BODY_MAX: usize = 4000;
+
+fn is_error(c: &Console) -> bool {
+    c.level == "error" || c.level == "exception"
+}
+
+/// "/api/x?y=1" for the page's own host, "host/api/x" for any other; cut to a readable length.
+fn short_url(url: &str, page_host: &str) -> String {
+    let host = crate::dev::url_host(url);
+    let rest = url.split("//").nth(1).unwrap_or(url);
+    let path = rest.find('/').map_or("/", |i| &rest[i..]);
+    let s = if host == page_host { path.to_string() } else { format!("{host}{path}") };
+    if s.chars().count() > 90 { format!("{}…", s.chars().take(90).collect::<String>()) } else { s }
+}
+
+fn outcome(r: &Req) -> String {
+    match (&r.status, &r.error) {
+        (_, Some(e)) if !r.canceled => e.clone(),
+        (_, Some(_)) => "canceled".into(),
+        (Some(s), None) => s.to_string(),
+        (None, None) => "pending".into(),
+    }
+}
+
+fn size(b: u64) -> String {
+    if b >= 1_048_576 { format!("{:.1} MB", b as f64 / 1_048_576.0) } else if b >= 1024 { format!("{:.1} KB", b as f64 / 1024.0) } else { format!("{b} B") }
+}
+
+fn req_line(r: &Req, page_host: &str) -> String {
+    let mut extra: Vec<String> = Vec::new();
+    if let Some(ms) = r.ms {
+        extra.push(format!("{ms} ms"));
+    }
+    if let Some(b) = r.bytes.filter(|b| *b > 0) {
+        extra.push(size(b));
+    }
+    let extra = if extra.is_empty() { String::new() } else { format!(" ({})", extra.join(", ")) };
+    format!("#{} {} {} → {}{extra}", r.seq, r.method, short_url(&r.url, page_host), outcome(r))
+}
+
+/// Same message repeated: "text ×3".
+fn grouped<T: Clone>(items: &[T], key: impl Fn(&T) -> String) -> Vec<(T, usize)> {
+    let mut out: Vec<(T, usize)> = Vec::new();
+    for it in items {
+        match out.iter_mut().find(|(o, _)| key(o) == key(it)) {
+            Some((_, n)) => *n += 1,
+            None => out.push((it.clone(), 1)),
+        }
+    }
+    out
+}
+
+fn times(n: usize) -> String {
+    if n > 1 { format!(" ×{n}") } else { String::new() }
+}
+
+/// What happened in the page since the previous reply: uncaught errors, console errors and
+/// failed requests. One short line when everything was fine.
+pub(super) fn receipt(s: &mut Session) -> Option<String> {
+    if !crate::dev::enabled() || s.log.is_none() {
+        return None;
+    }
+    let now = s.dev_seq();
+    let since = std::mem::replace(&mut s.receipt_at, now);
+    let page = s.dev_page_host();
+    let cons: Vec<Console> = s.dev_console(since).into_iter().filter(|c| c.seq <= now).collect();
+    let reqs: Vec<Req> = s.dev_net(since).into_iter().filter(|r| r.seq <= now).collect();
+    let errors: Vec<Console> = cons.iter().filter(|c| is_error(c)).cloned().collect();
+    let warnings = cons.iter().filter(|c| c.level == "warning").count();
+    // browsers ask for /favicon.ico by themselves; a missing one is not what the action broke
+    let failed: Vec<Req> = reqs.iter().filter(|r| r.failed() && !r.url.split(['?', '#']).next().unwrap_or("").ends_with("/favicon.ico")).cloned().collect();
+    if errors.is_empty() && failed.is_empty() {
+        let w = if warnings > 0 { format!(", {warnings} console warning{}: call console", if warnings > 1 { "s" } else { "" }) } else { String::new() };
+        return Some(format!("[dev] no new errors ({} requests{w})", reqs.len()));
+    }
+    let plural = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let mut head: Vec<String> = Vec::new();
+    if !errors.is_empty() {
+        head.push(plural(errors.len(), "console error"));
+    }
+    if !failed.is_empty() {
+        head.push(plural(failed.len(), "failed request"));
+    }
+    let mut lines: Vec<String> = Vec::new();
+    for (c, n) in grouped(&errors, |c| format!("{}|{}|{}", c.level, c.text, c.at)) {
+        let at = if c.at.is_empty() { String::new() } else { format!(" ({})", c.at) };
+        lines.push(format!("  !! {}: {}{at}{}", if c.level == "exception" { "uncaught" } else { "console.error" }, c.text, times(n)));
+    }
+    for (r, n) in grouped(&failed, |r| format!("{}|{}|{}", r.method, r.url, outcome(r))) {
+        lines.push(format!("  !! {}{}", req_line(&r, &page), times(n)));
+    }
+    let more = lines.len().saturating_sub(RECEIPT_LINES);
+    lines.truncate(RECEIPT_LINES);
+    if more > 0 {
+        lines.push(format!("  (+{more} more: call console / network)"));
+    }
+    if warnings > 0 {
+        lines.push(format!("  ({warnings} console warning{}: call console)", if warnings > 1 { "s" } else { "" }));
+    }
+    Some(format!("[dev] {} since the last reply:\n{}", head.join(", "), lines.join("\n")))
+}
+
+fn level_ok(filter: &str, c: &Console) -> bool {
+    match filter {
+        "error" => is_error(c),
+        "warning" => is_error(c) || c.level == "warning",
+        _ => true,
+    }
+}
+
+/// The `console` tool: what the page printed and threw.
+pub(super) fn console(s: &mut Session, args: &Value) -> String {
+    let now = s.dev_seq();
+    let since = if args["new"].as_bool() == Some(true) { s.console_at } else { 0 };
+    s.console_at = now;
+    let level = args["level"].as_str().unwrap_or("all");
+    let contains = args["contains"].as_str().map(str::to_lowercase);
+    let limit = args["limit"].as_u64().map(|n| n as usize).filter(|n| *n > 0).unwrap_or(LIST_DEFAULT);
+    let all: Vec<Console> = s
+        .dev_console(since)
+        .into_iter()
+        .filter(|c| c.seq <= now && level_ok(level, c))
+        .filter(|c| contains.as_ref().is_none_or(|q| c.text.to_lowercase().contains(q) || c.at.to_lowercase().contains(q)))
+        .collect();
+    if all.is_empty() {
+        return format!("no console messages{}", if since > 0 { " since the last call" } else { "" });
+    }
+    let skipped = all.len().saturating_sub(limit);
+    let mut out: Vec<String> = Vec::new();
+    for (c, n) in grouped(&all[skipped..], |c| format!("{}|{}|{}", c.level, c.text, c.at)) {
+        let at = if c.at.is_empty() { String::new() } else { format!(" ({})", c.at) };
+        out.push(format!("#{} {}: {}{at}{}", c.seq, c.level, c.text, times(n)));
+    }
+    let head = if skipped > 0 { format!("{} messages, the last {limit}:\n", all.len()) } else { format!("{} message{}:\n", all.len(), if all.len() == 1 { "" } else { "s" }) };
+    format!("{head}{}", out.join("\n"))
+}
+
+fn secret(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(n.as_str(), "authorization" | "cookie" | "set-cookie" | "proxy-authorization" | "x-api-key")
+        || ["token", "secret", "password", "api-key", "apikey"].iter().any(|w| n.contains(w))
+}
+
+fn header_lines(h: &[(String, String)]) -> String {
+    if h.is_empty() {
+        return "  (none)".into();
+    }
+    h.iter()
+        .map(|(k, v)| {
+            let v = if secret(k) { "<hidden>".to_string() } else if v.chars().count() > 160 { format!("{}…", v.chars().take(160).collect::<String>()) } else { v.clone() };
+            format!("  {k}: {v}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `network` tool: the requests the page made, or one of them in full.
+pub(super) async fn network(s: &mut Session, args: &Value) -> Result<String> {
+    let page = s.dev_page_host();
+    if let Some(n) = args["id"].as_u64() {
+        let r = s.dev_net(0).into_iter().find(|r| r.seq == n).ok_or_else(|| anyhow!("no request #{n} on this tab; call network to list them"))?;
+        let mut out = format!("#{} {} {}\nstatus: {}", r.seq, r.method, r.url, outcome(&r));
+        if !r.mime.is_empty() {
+            out += &format!("\ntype: {}", r.mime);
+        }
+        if let Some(ms) = r.ms {
+            out += &format!("\ntime: {ms} ms");
+        }
+        if let Some(b) = r.bytes {
+            out += &format!("\nsize: {}", size(b));
+        }
+        out += &format!("\nrequest headers:\n{}\nresponse headers:\n{}", header_lines(&r.req_headers), header_lines(&r.res_headers));
+        let body = if r.error.is_some() || r.status.is_none() {
+            "(no response body)".to_string()
+        } else if !crate::dev::dev_host(crate::dev::url_host(&r.url)) {
+            format!("(body hidden: {} is not one of your own hosts; list it in AIB_DEV_HOSTS to see it)", crate::dev::url_host(&r.url))
+        } else {
+            match s.dev_body(&r, BODY_MAX).await {
+                Ok(b) if b.is_empty() => "(empty)".into(),
+                Ok(b) => b,
+                Err(e) => format!("(not available: {e})"),
+            }
+        };
+        return Ok(format!("{out}\nbody:\n{body}"));
+    }
+    let now = s.dev_seq();
+    let since = if args["new"].as_bool() == Some(true) { s.net_at } else { 0 };
+    s.net_at = now;
+    let only_failed = args["status"].as_str() == Some("failed");
+    let contains = args["contains"].as_str().map(str::to_lowercase);
+    let method = args["method"].as_str().map(str::to_uppercase);
+    let kind = args["type"].as_str().map(str::to_lowercase);
+    let limit = args["limit"].as_u64().map(|n| n as usize).filter(|n| *n > 0).unwrap_or(LIST_DEFAULT);
+    let all: Vec<Req> = s
+        .dev_net(since)
+        .into_iter()
+        .filter(|r| r.seq <= now)
+        .filter(|r| !only_failed || r.failed())
+        .filter(|r| contains.as_ref().is_none_or(|q| r.url.to_lowercase().contains(q)))
+        .filter(|r| method.as_ref().is_none_or(|m| &r.method == m))
+        .filter(|r| kind.as_ref().is_none_or(|k| r.kind.to_lowercase() == *k))
+        .collect();
+    if all.is_empty() {
+        return Ok(format!("no requests{}", if since > 0 { " since the last call" } else { "" }));
+    }
+    let skipped = all.len().saturating_sub(limit);
+    let failed = all.iter().filter(|r| r.failed()).count();
+    let lines: Vec<String> = all[skipped..].iter().map(|r| format!("{}{}", if r.failed() { "!! " } else { "   " }, req_line(r, &page))).collect();
+    let head = if skipped > 0 { format!("{} requests ({failed} failed), the last {limit}:", all.len()) } else { format!("{} request{} ({failed} failed):", all.len(), if all.len() == 1 { "" } else { "s" }) };
+    Ok(format!("{head}\n{}\n(network id=N shows one in full)", lines.join("\n")))
+}

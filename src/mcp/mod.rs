@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+mod dev;
 mod render;
 mod shot;
 mod tools;
@@ -261,6 +262,12 @@ sign-ins and cookies from it are not kept",
             s.wait_idle().await; // a human may have just changed the page
         }
         "handoff" | "resume" | "find" | "outline" => {}
+        "console" | "network" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("{name} is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            return if name == "console" { Ok(dev::console(s, args)) } else { dev::network(s, args).await };
+        }
         "screenshot" => {
             if !crate::vision::enabled() {
                 return Err(anyhow!("screenshots are not available here: the text view is the only view"));
@@ -478,6 +485,12 @@ Sign-ins on {host} are gone; reload or open the site to continue."
                 Some(k) => format!("{}\n({note}){}", &out[..k], &out[k..]),
                 None => format!("({note})\n{out}"),
             };
+        }
+    }
+    // dev mode: say what the page did meanwhile (errors, failed requests), so no one has to ask
+    if region.is_none() && matches!(name, "open" | "read" | "click" | "click_at" | "type" | "select" | "fill" | "upload" | "scroll" | "tab" | "resume" | "handoff") {
+        if let Some(r) = session.as_mut().and_then(dev::receipt) {
+            out = format!("{out}\n\n{r}");
         }
     }
     Ok(out)

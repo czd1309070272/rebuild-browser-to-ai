@@ -16,6 +16,10 @@ pub(super) fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"id": id, "marks": {"type": "boolean", "description": "viewport picture only: draw the element ids on it (default true)"}, "grid": {"type": "boolean", "description": "draw a coordinate grid (numbers in px from the picture's top-left corner) to read positions off for click_at; default false"}}}},
         {"name": "click_at", "description": "Click a point by coordinates, for what has no element id: a canvas, a map, a chart or a self-drawn control. Take screenshot with grid=true first and read the position off the grid numbers. x, y are px from the top-left corner of the viewport; with id (e.g. a canvas) they are px from that element's top-left corner, as the grid on screenshot id=N shows. Returns the picture with a red cross where the click landed, then the page text: check the cross is on the control you meant. Prefer click by id whenever the control has one.",
          "inputSchema": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "id": {"type": "integer", "description": "make x, y relative to this element instead of the viewport"}, "budget": budget}, "required": ["x", "y"]}},
+        {"name": "console", "description": "Development mode. What the page printed and threw: console messages and uncaught errors, each with the file and line when the browser says where. Every reply already lists new errors; use this for the full story, warnings and logs included.",
+         "inputSchema": {"type": "object", "properties": {"level": {"type": "string", "enum": ["error", "warning", "all"], "description": "error = errors and uncaught exceptions; warning = those and warnings; default all"}, "contains": {"type": "string", "description": "only messages containing this text (case-insensitive)"}, "new": {"type": "boolean", "description": "only what is new since the last console call"}, "limit": {"type": "integer", "description": "most recent N (default 30)"}}}},
+        {"name": "network", "description": "Development mode. The requests the page made: method, address, status, time, size; failed ones are marked !!. With id (the #number in the list) one request in full: headers (secrets hidden) and the response body (only for your own hosts: localhost, private network addresses, or those in AIB_DEV_HOSTS).",
+         "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "request number from the list: show it in full"}, "status": {"type": "string", "enum": ["failed", "all"], "description": "failed = HTTP 4xx/5xx and broken connections; default all"}, "contains": {"type": "string", "description": "only addresses containing this text"}, "method": {"type": "string"}, "type": {"type": "string", "description": "fetch, xhr, document, script, stylesheet, image ..."}, "new": {"type": "boolean", "description": "only what is new since the last network call"}, "limit": {"type": "integer", "description": "most recent N (default 30)"}}}},
         {"name": "outline", "description": "List the headings of the current page with their sizes, numbered; then read section=N reads just that part. Use it on long pages.",
          "inputSchema": {"type": "object", "properties": {"budget": budget}}},
         {"name": "expand", "description": "Show a collapsed region (the 'expand region N' placeholders) from the current page.",
@@ -41,9 +45,19 @@ pub(super) fn tools() -> Value {
         {"name": "upload", "description": "Give files (paths on this computer) to a file input, an upload area ([n upload]) or a drop area ([n dropzone]: the files are dropped on it). Only upload files the user asked you to upload.",
          "inputSchema": {"type": "object", "properties": {"id": id, "paths": {"type": "array", "items": {"type": "string"}}, "budget": budget}, "required": ["id", "paths"]}}
     ]);
-    // the screenshot tool exists only where the model can look at pictures
-    if crate::vision::enabled() {
-        return all;
-    }
-    Value::Array(all.as_array().into_iter().flatten().filter(|t| t["name"] != "screenshot" && t["name"] != "click_at").cloned().collect())
+    // the picture tools exist only where the model can look at pictures, the dev tools only in
+    // development mode
+    let (vision, dev) = (crate::vision::enabled(), crate::dev::enabled());
+    Value::Array(
+        all.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| match t["name"].as_str().unwrap_or("") {
+                "screenshot" | "click_at" => vision,
+                "console" | "network" => dev,
+                _ => true,
+            })
+            .cloned()
+            .collect(),
+    )
 }

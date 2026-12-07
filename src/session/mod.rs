@@ -12,6 +12,7 @@ mod input;
 mod js;
 mod launch;
 mod nav;
+pub mod record;
 mod shot;
 mod site;
 mod tabs;
@@ -58,6 +59,11 @@ pub struct Session {
     pub last_view_top: Option<f64>,
     /// where the last `click_at` landed (viewport px), so the picture that follows can mark it
     pub last_click: Option<(f64, f64)>,
+    /// dev mode: what the page did (console, network), and how far each reader has got
+    pub log: Option<record::Shared>,
+    pub receipt_at: u64,
+    pub console_at: u64,
+    pub net_at: u64,
 }
 
 /// Per-tab setup: domains, DOM-quiet tracker, and (headless only) speed-ups.
@@ -77,6 +83,10 @@ async fn init_tab(cdp: &Cdp, sid: &str, mode: Mode) -> Result<()> {
     r2?;
     r3?;
     r4?;
+    if crate::dev::enabled() {
+        // what the page prints and throws, and what the browser itself complains about
+        let _ = tokio::join!(cdp.send("Runtime.enable", json!({}), s), cdp.send("Log.enable", json!({}), s));
+    }
     if mode == Mode::Headless {
         // speed-ups for the AI view only; a visible window (human steps) loads everything
         let _ = tokio::join!(
@@ -102,6 +112,7 @@ impl Session {
     pub async fn start(mode: Mode, profile: Option<Profile>) -> Result<Self> {
         let browser = Browser::launch(mode, profile).await?;
         let cdp = &browser.cdp;
+        let log = crate::dev::enabled().then(|| record::spawn(cdp));
         let t = cdp.send("Target.createTarget", json!({"url": "about:blank"}), None).await?;
         let target_id = field(t.get(), "targetId")?;
         let sid = attach(cdp, &target_id).await?;
@@ -119,7 +130,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0 })
     }
 
     // ---------- tabs ----------
