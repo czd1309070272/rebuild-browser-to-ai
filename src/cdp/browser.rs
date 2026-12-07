@@ -1,6 +1,6 @@
 //! Launching and closing the Chrome/Edge process (window mode, job object, leftover cleanup).
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use serde_json::json;
 use std::{
     path::PathBuf,
@@ -127,24 +127,142 @@ mod win_job {
     }
 }
 
-pub(super) fn find_chrome() -> Result<PathBuf> {
-    if let Ok(p) = std::env::var("AIB_CHROME") {
-        return Ok(p.into());
+/// Program names looked up on `PATH`, Chrome first, then the other Chromium browsers.
+const PATH_NAMES: &[&str] = &[
+    "google-chrome",
+    "google-chrome-stable",
+    "chrome",
+    "chromium",
+    "chromium-browser",
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "msedge",
+    "brave-browser",
+    "brave",
+];
+
+/// The first of `names` that is a file in one of `dirs` (a `.exe` is tried too, for Windows).
+fn which_in(dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
+    names.iter().find_map(|n| {
+        dirs.iter().find_map(|d| {
+            [d.join(n), d.join(format!("{n}.exe"))].into_iter().find(|p| p.is_file())
+        })
+    })
+}
+
+/// Where Chrome, Edge and friends live when installed the usual way, in the order to try.
+fn known_paths() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = Vec::new();
+    let env_dir = |k: &str| std::env::var(k).ok().filter(|s| !s.is_empty()).map(PathBuf::from);
+    // Windows: machine-wide installs (the variables follow a moved or localised Program Files),
+    // then the per-user install Chrome uses when it was set up without admin rights
+    let mut roots: Vec<PathBuf> = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"].iter().filter_map(|k| env_dir(k)).collect();
+    roots.extend([r"C:\Program Files", r"C:\Program Files (x86)"].map(PathBuf::from));
+    let local = env_dir("LOCALAPPDATA");
+    for rel in [r"Google\Chrome\Application\chrome.exe", r"Microsoft\Edge\Application\msedge.exe", r"BraveSoftware\Brave-Browser\Application\brave.exe"] {
+        v.extend(roots.iter().map(|r| r.join(rel)));
+        v.extend(local.iter().map(|l| l.join(rel)));
     }
-    let candidates = [
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    // Linux (including snap and the vendors' own /opt installs)
+    for p in [
         "/usr/bin/google-chrome",
+        "/usr/bin/google-chrome-stable",
+        "/opt/google/chrome/chrome",
         "/usr/bin/chromium",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    ];
-    candidates
-        .iter()
-        .map(PathBuf::from)
-        .find(|p| p.exists())
-        .ok_or_else(|| anyhow!("no Chrome/Edge found; set AIB_CHROME"))
+        "/usr/bin/chromium-browser",
+        "/snap/bin/chromium",
+        "/usr/bin/microsoft-edge",
+        "/usr/bin/microsoft-edge-stable",
+        "/opt/microsoft/msedge/msedge",
+        "/usr/bin/brave-browser",
+    ] {
+        v.push(p.into());
+    }
+    // macOS, system-wide and per-user
+    let mut apps: Vec<PathBuf> = vec!["/Applications".into()];
+    apps.extend(env_dir("HOME").map(|h| h.join("Applications")));
+    for rel in [
+        "Google Chrome.app/Contents/MacOS/Google Chrome",
+        "Chromium.app/Contents/MacOS/Chromium",
+        "Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        "Brave Browser.app/Contents/MacOS/Brave Browser",
+    ] {
+        v.extend(apps.iter().map(|a| a.join(rel)));
+    }
+    v
+}
+
+/// Windows records where a browser was installed, wherever that was: `App Paths` in the registry.
+#[cfg(windows)]
+fn registered_paths() -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for exe in ["chrome.exe", "msedge.exe", "brave.exe"] {
+        for hive in ["HKLM", "HKCU"] {
+            let key = format!(r"{hive}\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+            let r = std::process::Command::new("reg").args(["query", &key, "/ve"]).output();
+            let Ok(r) = r else { continue };
+            // "    (Default)    REG_SZ    C:\...\chrome.exe"
+            let text = String::from_utf8_lossy(&r.stdout);
+            if let Some(path) = text.lines().find_map(|l| l.split("REG_SZ").nth(1)).map(|s| s.trim().trim_matches('"')) {
+                if !path.is_empty() {
+                    out.push(PathBuf::from(path));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+fn registered_paths() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+/// The browser to drive: `AIB_CHROME` if set, else Chrome, Edge, Chromium or Brave found in the
+/// usual install places, on `PATH`, or (Windows) in the registry.
+pub(super) fn find_chrome() -> Result<PathBuf> {
+    if let Some(p) = std::env::var("AIB_CHROME").ok().filter(|s| !s.trim().is_empty()) {
+        let p = PathBuf::from(p.trim().trim_matches('"'));
+        if p.is_file() {
+            return Ok(p);
+        }
+        bail!("AIB_CHROME is set to {} but that file does not exist", p.display());
+    }
+    if let Some(p) = known_paths().into_iter().find(|p| p.is_file()) {
+        return Ok(p);
+    }
+    let dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    if let Some(p) = which_in(&dirs, PATH_NAMES) {
+        return Ok(p);
+    }
+    if let Some(p) = registered_paths().into_iter().find(|p| p.is_file()) {
+        return Ok(p);
+    }
+    bail!("no Chrome, Edge, Chromium or Brave found (looked in the usual install places, on PATH and, on Windows, in the registry); install one or set AIB_CHROME to its executable")
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn finds_a_browser_on_a_path_list_and_prefers_chrome() {
+        let d = std::env::temp_dir().join(format!("aib-which-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("msedge.exe"), b"").unwrap();
+        assert_eq!(which_in(&[d.clone()], PATH_NAMES), Some(d.join("msedge.exe")));
+        std::fs::write(d.join("chromium"), b"").unwrap();
+        assert_eq!(which_in(&[d.clone()], PATH_NAMES), Some(d.join("chromium")));
+        assert_eq!(which_in(&[d.join("nope")], PATH_NAMES), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_known_places_cover_every_system() {
+        let v = known_paths();
+        let has = |s: &str| v.iter().any(|p| p.to_string_lossy().contains(s));
+        assert!(has("Chrome") && has("Edge") && has("snap") && has("Microsoft Edge.app"));
+    }
 }
 
 impl Browser {
