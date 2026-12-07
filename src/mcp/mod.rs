@@ -247,6 +247,7 @@ sign-ins and cookies from it are not kept",
     let mut section: Option<usize> = None;
     let cached = matches!(name, "find" | "outline"); // served from the last snapshot
     let mut fill_note: Option<String> = None;
+    let mut click_note: Option<String> = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
     // options, suggestions, dialogs) when they land outside the part of the page shown
     let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "select" | "fill" | "upload")
@@ -267,6 +268,12 @@ sign-ins and cookies from it are not kept",
                 return Err(anyhow!("{name} is not available here: it needs development mode (AIB_DEV=1)"));
             }
             return if name == "console" { Ok(dev::console(s, args)) } else { dev::network(s, args).await };
+        }
+        "inspect" => {
+            if !crate::dev::enabled() {
+                return Err(anyhow!("inspect is not available here: it needs development mode (AIB_DEV=1)"));
+            }
+            return dev::inspect(s, args).await;
         }
         "check" => {
             if !crate::dev::enabled() {
@@ -314,7 +321,16 @@ sign-ins and cookies from it are not kept",
 Sign-ins on {host} are gone; reload or open the site to continue."
             ));
         }
-        "click" => s.click(uint("id")?).await?,
+        "click" => {
+            let id = uint("id")?;
+            // dev mode: look at what is under the pointer before clicking, say so afterwards
+            if crate::dev::enabled() {
+                if let Ok(d) = s.diagnose(id).await {
+                    click_note = dev::click_problem(&d);
+                }
+            }
+            s.click(id).await?
+        }
         "click_at" => {
             if !crate::vision::enabled() {
                 return Err(anyhow!("click_at is not available here: click by element id"));
@@ -498,6 +514,9 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     }
     // dev mode: say what the page did meanwhile (errors, failed requests), so no one has to ask
     if region.is_none() && matches!(name, "open" | "read" | "click" | "click_at" | "type" | "select" | "fill" | "upload" | "scroll" | "tab" | "resume" | "handoff") {
+        if let Some(n) = click_note {
+            out = format!("{out}\n\n{n}");
+        }
         if let Some(r) = session.as_mut().and_then(dev::receipt) {
             out = format!("{out}\n\n{r}");
         }

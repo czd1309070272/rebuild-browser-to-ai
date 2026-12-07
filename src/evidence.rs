@@ -16,7 +16,7 @@ use std::{
 
 const KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Tools that do not change the page: nothing new to record.
-const SKIP: &[&str] = &["read", "expand", "screenshot", "console", "network", "check"];
+const SKIP: &[&str] = &["read", "expand", "screenshot", "console", "network", "check", "inspect"];
 
 pub struct Evidence {
     dir: PathBuf,

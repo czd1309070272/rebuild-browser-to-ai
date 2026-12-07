@@ -60,7 +60,11 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 
 理由：把"看起来对不对"变成确定的判断，一次调用，不发图。
 
-**4. 点不了时说明原因**
+**4. 点不了时说明原因**（已做）
+- 实现：开发模式下 `click` 先滚到元素处，检查后再点，回复末尾附 `[dev] this click probably did nothing useful: …`，列出原因：隐藏、尺寸为 0、在视口外、被禁用（含被 `fieldset` 禁用，指出是哪个）、某祖先 `pointer-events:none`、被另一个元素盖住（指出是谁，点击会落在它身上）。祖先、后代、包裹它的 `label` 不算遮挡，避免误报。
+- 没有改变点击本身的行为：仍照常点，只是说明；否则隐藏 input 的自定义复选框之类会被误拒。
+- `inspect id`：盒子、是否在视口内、display / visibility / opacity / pointer-events / position / z-index、禁用状态、谁盖着它，最后给一句结论。
+- 未做：`overflow` 裁剪的精确判断（目前只报"在视口外"）。
 - 点击前检查：是否在视口外、尺寸为 0、被禁用、被另一个元素盖住（说出盖住它的是谁）
 - 失败回复带原因，而不是静默点空或点到别处
 - `inspect id`：返回该元素的盒子、关键计算样式（display、visibility、pointer-events、z-index）、禁用状态、被谁遮挡

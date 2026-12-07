@@ -205,6 +205,60 @@ pub(super) async fn check(s: &mut Session, args: &Value) -> Result<String> {
     Ok(format!("{head}\n{}", rows.into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n")))
 }
 
+/// What is wrong with clicking this element, from `diagnose`; None when nothing is.
+pub(super) fn click_problem(d: &Value) -> Option<String> {
+    let s = |k: &str| d[k].as_str().map(str::to_owned);
+    let mut why: Vec<String> = Vec::new();
+    if let Some(h) = s("hidden") {
+        why.push(format!("it is hidden ({h})"));
+    } else if d["sized"].as_bool() == Some(false) {
+        why.push("it has no size (width or height is 0), so there is nothing to click on".into());
+    } else if d["inView"].as_bool() == Some(false) {
+        why.push(format!("it is outside the viewport {:?} even after scrolling to it (a clipped or hidden scroll container?)", d["rect"]));
+    }
+    if d["disabled"].as_bool() == Some(true) {
+        why.push(match s("disabledBy") {
+            Some(by) => format!("it is disabled by {by}"),
+            None => "it is disabled".into(),
+        });
+    }
+    if let Some(n) = s("noPointer") {
+        why.push(format!("pointer-events:none on {n}, so mouse clicks pass through it"));
+    }
+    if let Some(c) = s("covered") {
+        why.push(format!("{c} is on top of it at the click point {:?}, so the click lands there", d["point"]));
+    }
+    if why.is_empty() { None } else { Some(format!("[dev] this click probably did nothing useful: {}. Call inspect id for the details.", why.join("; "))) }
+}
+
+/// The `inspect` tool: why an element behaves as it does for the mouse.
+pub(super) async fn inspect(s: &mut Session, args: &Value) -> Result<String> {
+    let Some(id) = args["id"].as_u64() else { bail!("missing integer `id`") };
+    let d = s.diagnose(id as u32).await?;
+    let st = &d["style"];
+    let g = |k: &str| st[k].as_str().unwrap_or("").to_string();
+    let mut out = format!(
+        "{}\nbox: x={} y={} {}x{} px (viewport {}x{}){}\nstyle: display:{} visibility:{} opacity:{} pointer-events:{} position:{} z-index:{}\ndisabled: {}",
+        d["what"].as_str().unwrap_or(""),
+        d["rect"][0], d["rect"][1], d["rect"][2], d["rect"][3], d["viewport"][0], d["viewport"][1],
+        if d["inView"].as_bool() == Some(true) { "" } else { " — outside the viewport" },
+        g("display"), g("visibility"), g("opacity"), g("pointerEvents"), g("position"), g("zIndex"),
+        d["disabledBy"].as_str().map(|b| format!("yes, by {b}")).unwrap_or_else(|| yes(d["disabled"].as_bool() == Some(true)).to_string()),
+    );
+    out += &format!("\ncovered by: {}", d["covered"].as_str().map(|c| format!("{c} at {:?}", d["point"])).unwrap_or_else(|| "nothing (it takes the click)".into()));
+    if let Some(n) = d["noPointer"].as_str() {
+        out += &format!("\npointer-events:none on: {n}");
+    }
+    if let Some(h) = d["hidden"].as_str() {
+        out += &format!("\nhidden: {h}");
+    }
+    out += &match click_problem(&d) {
+        Some(p) => format!("\nverdict: {}", p.trim_start_matches("[dev] ").split(". Call inspect").next().unwrap_or("")),
+        None => "\nverdict: a click should reach it".to_string(),
+    };
+    Ok(out)
+}
+
 fn level_ok(filter: &str, c: &Console) -> bool {
     match filter {
         "error" => is_error(c),

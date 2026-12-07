@@ -22,6 +22,8 @@ pub(super) fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer", "description": "request number from the list: show it in full"}, "status": {"type": "string", "enum": ["failed", "all"], "description": "failed = HTTP 4xx/5xx and broken connections; default all"}, "contains": {"type": "string", "description": "only addresses containing this text"}, "method": {"type": "string"}, "type": {"type": "string", "description": "fetch, xhr, document, script, stylesheet, image ..."}, "new": {"type": "boolean", "description": "only what is new since the last network call"}, "limit": {"type": "integer", "description": "most recent N (default 30)"}}}},
         {"name": "check", "description": "Development mode. Assert what the page is, without a picture: every expectation you give is answered PASS or FAIL, and a FAIL carries the actual value. With id: text (contains; exact=true for equality), value (a field's value; for a select also its shown text), checked, visible, enabled, focused, valid (the field's own validation, with the browser's message when invalid). Without id: url (contains), title (contains), has_text, no_text (what a person can read on the page). Several expectations in one call are fine. Run it after an action instead of taking a screenshot to see whether it worked.",
          "inputSchema": {"type": "object", "properties": {"id": id, "text": {"type": "string", "description": "the element's text contains this (whitespace-insensitive)"}, "exact": {"type": "boolean", "description": "make text an equality, not a contains"}, "value": {"type": "string", "description": "the field's value is exactly this"}, "checked": {"type": "boolean"}, "visible": {"type": "boolean", "description": "has a box and is not hidden"}, "enabled": {"type": "boolean"}, "focused": {"type": "boolean"}, "valid": {"type": "boolean", "description": "passes its own validation (required, type, pattern, min/max)"}, "url": {"type": "string", "description": "the address contains this"}, "title": {"type": "string", "description": "the title contains this"}, "has_text": {"type": "string", "description": "this text is on the page"}, "no_text": {"type": "string", "description": "this text is not on the page"}}}},
+        {"name": "inspect", "description": "Development mode. Why an element does or does not take a click: its box and whether it is on screen, display / visibility / opacity / pointer-events / z-index, whether it is disabled (and by what), and which element is on top of it at the click point. Ends with a verdict. Every click already says so when something is wrong; use this to look closer or before clicking.",
+         "inputSchema": {"type": "object", "properties": {"id": id}, "required": ["id"]}},
         {"name": "outline", "description": "List the headings of the current page with their sizes, numbered; then read section=N reads just that part. Use it on long pages.",
          "inputSchema": {"type": "object", "properties": {"budget": budget}}},
         {"name": "expand", "description": "Show a collapsed region (the 'expand region N' placeholders) from the current page.",
@@ -56,7 +58,7 @@ pub(super) fn tools() -> Value {
             .flatten()
             .filter(|t| match t["name"].as_str().unwrap_or("") {
                 "screenshot" | "click_at" => vision,
-                "console" | "network" | "check" => dev,
+                "console" | "network" | "check" | "inspect" => dev,
                 _ => true,
             })
             .cloned()
