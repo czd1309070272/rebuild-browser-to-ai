@@ -1,8 +1,8 @@
-# aib: a browser built for AI, not for people
+# aib：给 AI 用的浏览器
 
-一个给 AI 用的浏览器：把网页重构成紧凑的文本，每个可操作的元素带一个编号，AI 用 `click` / `type` / `fill` 这类工具直接操作，不需要看截图。
+把网页重构成紧凑的文本，每个可操作的元素带一个编号，AI 用 `click` / `type` / `fill` 等工具按编号操作，不用靠截图猜坐标。遇到只有图片才看得清的东西（自绘控件、图表、地图），可以打开视觉能力，让会看图的模型直接看图、按坐标点。
 
-`aib` drives a real, installed Chrome or Edge through the DevTools Protocol, then rebuilds each page as compact text that a language model can read cheaply and act on by element id. It is served as an [MCP](https://modelcontextprotocol.io) server over stdio, so any MCP client (Claude Code, Claude Desktop, and others) can use it.
+`aib` is a browser for AI agents. It drives an installed Chrome or Edge over the DevTools Protocol, rebuilds each page as compact text with numbered controls, and serves it as an [MCP](https://modelcontextprotocol.io) server over stdio (Claude Code, Claude Desktop and any other MCP client). For models that can look at pictures, an opt-in vision mode adds numbered screenshots and click-by-coordinate for self-drawn pages.
 
 ```
 # Form test
@@ -15,130 +15,159 @@ Comments  | [4 textarea name="f_104"]
 [5 toggle checkbox name="agree"] I agree to the terms
 ```
 
-## Why
+## 特点
 
-- **Text, not pixels.** A page becomes a few thousand characters of text with numbered controls, instead of an image the model has to look at and guess coordinates on.
-- **Fast.** The page reformer runs in about 1 to 10 ms on pages with 1k to 20k DOM nodes. Page load dominates.
-- **Generic.** It works from page structure (roles, input types, layout), not from per-site rules.
-- **Human in the loop where it matters.** Logins, 2FA and human-verification pages are handed to the user in a visible window. The AI never types credentials or solves captchas.
+- **文本优先。** 一个页面变成几千字符的文本，控件带编号；默认不需要图片。
+- **快。** 页面重构在 1 万个 DOM 节点量级上约 1 到 10 ms，耗时主要在页面加载。
+- **通用。** 依据页面结构（角色、输入类型、布局），没有针对某个网站的规则。
+- **关键处交给人。** 登录、二次验证、人机验证会转到可见窗口由用户完成。AI 不输入凭据，也不破解验证码。
+- **视觉可选。** 设置 `AIB_VISION=1` 后才提供截图和按坐标点击；不设置时没有这些工具，也没有任何提到截图的提示。
 
-## Requirements
+## 安装
 
-- Rust (edition 2024, a recent stable toolchain)
-- Chrome or Edge installed. Set `AIB_CHROME` to the executable if it is not found automatically.
-- Developed and tested on Windows 11. Linux and macOS browser paths are included but less tested. The orphan-browser cleanup (a Windows job object) is Windows only.
+需要：
 
-## Build
+- Rust（edition 2024，较新的 stable）
+- 已安装的 Chrome 或 Edge；找不到时用 `AIB_CHROME` 指向可执行文件
+- 主要在 Windows 11 上开发和测试。Linux、macOS 的浏览器路径已包含但测得较少；孤儿浏览器进程的清理用到 Windows 作业对象，仅限 Windows
 
 ```powershell
 cargo build --release
 ```
 
-The binary is `target/release/aib` (`aib.exe` on Windows). `.cargo/config.toml` limits cargo to 4 parallel jobs.
+产物是 `target/release/aib`（Windows 上是 `aib.exe`）。`.cargo/config.toml` 把 cargo 限制为 4 个并行任务。
 
-## Use it as an MCP server
+## 作为 MCP 服务使用
 
-Add it to your MCP client. For Claude Code, a project-level `.mcp.json` looks like this (use your own path):
+在 MCP 客户端里添加（路径换成你自己的）。Claude Code 的项目级 `.mcp.json`：
 
 ```json
 {
   "mcpServers": {
     "aib": {
       "command": "C:\\path\\to\\aib.exe",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": { "AIB_VISION": "1" }
     }
   }
 }
 ```
 
-### Tools
+`env` 一行只在你的模型能看图时才加；纯文本模型去掉它即可。改完配置要重新加载 MCP 才生效。
 
-| Tool | What it does |
+## 工具
+
+| 工具 | 作用 |
 |---|---|
-| `open` | Open a URL and return page 1 of the reformed page |
-| `read` | Read another page of the document, or one section from `outline` |
-| `outline` | List the page's headings with sizes, so `read section=N` can fetch just one part |
-| `find` | Search the page (including collapsed regions) and return only matching lines |
-| `expand` | Show a collapsed region (nav, aside, footer are collapsed by default) |
-| `scroll` | Scroll like a user so lazy-loaded content appears |
-| `click` | Click an element by id |
-| `type` | Replace the value of a text field, input or rich-text editor; optional Enter |
-| `select` | Choose an option in a `<select>` |
-| `fill` | Fill several fields in one call: text, selects, custom dropdowns, checkboxes, radios, switches, file inputs |
-| `upload` | Give files to a file input or an upload / drop area |
-| `tab` | List, switch or close tabs (links that open new tabs are followed automatically) |
-| `screenshot` | Only with `AIB_VISION=1` (for models that can look at pictures). The viewport with the id of every element on it drawn over it (`marks: false` for a plain one), or one element by `id` (canvas, undescribed image, icon-only control; the page is put back where it was). A picture never goes out alone: it comes with its page, section, the lines around it and what the page's own markup says about it (id, class words, icon name, the link it sits in). `grid: true` draws a coordinate grid (px from the picture's top-left corner) to read positions off for `click_at`. |
-| `click_at` | Only with `AIB_VISION=1`. Click a point for what has no element id (a canvas, a map, a self-drawn control): `x`, `y` in viewport px, or from an element's top-left corner with `id`. Real mouse events. It answers with a picture that has a red cross where the click landed, so the model can check it hit what it meant to; out-of-range points are refused with the size. |
-| `handoff` | Show the current page to the user in a visible window (login, 2FA, captcha, payment confirmation) |
-| `resume` | Go back to automation after the user is done, keeping the login |
-| `clear_site` | Forget one site: its cookies and stored data (only on the user's request) |
+| `open` | 打开 URL，返回重构后页面的第 1 页 |
+| `read` | 读文档的其他页，或 `outline` 里的某一节 |
+| `outline` | 列出标题和大小，配合 `read section=N` 只取一部分 |
+| `find` | 在页面（含折叠区域）里搜索，只返回匹配的行 |
+| `expand` | 展开折叠区域（导航、侧栏、页脚默认折叠） |
+| `scroll` | 像用户一样滚动，让懒加载内容出现 |
+| `click` | 按编号点击 |
+| `type` | 替换输入框、文本域或富文本编辑器的内容，可选回车 |
+| `select` | 选择 `<select>` 的选项 |
+| `fill` | 一次填多个字段：文本、下拉、自定义下拉、复选框、单选、开关、文件 |
+| `upload` | 给文件输入或上传、拖放区域提供文件 |
+| `tab` | 列出、切换、关闭标签页（新开的标签页会被自动跟随） |
+| `handoff` | 把当前页面交给用户，在可见窗口里完成登录、二次验证、验证码、支付确认 |
+| `resume` | 用户做完后回到自动化，保留登录态 |
+| `clear_site` | 清除一个站点的 cookie 和存储数据（仅在用户要求时） |
+| `screenshot` | 仅 `AIB_VISION=1`。见下 |
+| `click_at` | 仅 `AIB_VISION=1`。见下 |
 
-Element ids change after every action. Always use ids from the latest returned page.
+元素编号在每次操作后都会变，始终使用最近一次返回的编号。
 
-### Page format
+### 页面格式
 
-- Interactive elements appear inline as `[id kind: label]`, for example `[12 click: Sign in]`, `[3 input text name="q"]`, `[7 toggle checkbox: Remember me checked]`.
-- Custom widgets are recognised by structure: hidden-input checkboxes and radios become `toggle`, searchable dropdowns and cascaders become `combobox`, upload and drop areas become `upload` / `dropzone`.
-- Long pages are paginated by a character budget (`budget`, default 8000, or `AIB_BUDGET`).
-- After an action the reply also lists what appeared on the page because of it.
+- 可操作元素以 `[编号 类型: 标签]` 内联出现，例如 `[12 click: Sign in]`、`[3 input text name="q"]`、`[7 toggle checkbox: Remember me checked]`。
+- 自定义控件按结构识别：隐藏 input 的复选框和单选成为 `toggle`，可搜索下拉和级联选择成为 `combobox`，上传和拖放区成为 `upload` / `dropzone`。
+- 长页面按字符预算分页（`budget`，默认 8000，或 `AIB_BUDGET`）。
+- 操作之后，回复还会列出因此出现在页面上的新内容。
 
-## Browser modes and login
+## 视觉模式（`AIB_VISION=1`）
 
-- **Headless** by default, which is fast.
-- **Background**: a real window kept off-screen, used automatically for sites that are known to challenge headless browsers. The list is remembered in `%LOCALAPPDATA%\aib\headed-sites.txt`.
-- **Visible**: used by `handoff`, so a person can finish a step.
+是否开启是部署事实，不是模型自己声明的：由运行这个 MCP 的人设置环境变量。关闭时没有 `screenshot` / `click_at` 工具，无头浏览器也不加载图片以求更快。开启后：
 
-aib keeps a **persistent browser profile** (`%LOCALAPPDATA%\aib\profile`), so logins survive between runs. You sign in yourself, either through `handoff` or ahead of time:
+- **页面里会标出只有图片才看得见的东西。** `[3 canvas 400x200: not available as text; look at it with screenshot id=3]`、`[5 image 300x150: no description]`、`[7 click: icon only (share)]`。图标按钮会尽量用页面自己的标记（图标名、类名）说出它大概是什么。
+- **`screenshot`。** 不带 `id`：整个视口，所有元素的编号画在各自位置上（蓝色链接、红色按钮、橙色图片和画布、绿色其他），看到的和能点的一一对应。带 `id`：只截这一个元素，页面事后会滚回原位。`grid: true` 叠加坐标网格，数字就是 `click_at` 要用的坐标；`marks: false` 去掉编号。
+- **图片从不单独出现。** 每张图都带上下文：页面标题和地址、所在小节、前后几行文字、页面标记里关于它的信息（id、类名、图标名、所在链接）。自绘控件和没有 alt 的图片不会让模型一头雾水。
+- **`click_at`。** 给没有编号的东西用（画布、地图、自绘控件）：`x`、`y` 为视口像素，传 `id` 时则是相对该元素左上角。发送真实鼠标事件，然后返回一张在落点画了红十字的图，模型能自己核对有没有点中。超出范围的坐标会被拒绝并告知实际尺寸。能用编号点的，仍然优先用 `click`。
+
+## 浏览器模式与登录
+
+- **无头**（默认），最快。
+- **后台**：已知会拦截无头浏览器的站点，自动改用一个放在屏幕外的真实窗口。名单记在 `%LOCALAPPDATA%\aib\headed-sites.txt`。
+- **可见**：`handoff` 使用，让人完成一步。
+
+aib 使用**持久的浏览器配置目录**（`%LOCALAPPDATA%\aib\profile`），登录态可以跨次保留。登录由你自己完成：通过 `handoff`，或提前运行：
 
 ```powershell
 aib login https://example.com/
 ```
 
-If another aib process already holds the profile, a throwaway profile is used and the reply says so. `aib clear <site>` forgets one site, `aib clear` wipes the whole profile.
+如果另一个 aib 进程已占用这个配置目录，会改用临时目录，并在回复里说明。`aib clear <site>` 清除一个站点，`aib clear` 清空整个配置目录。
 
-## Watch and evidence
+## 观察与留痕
 
-- **Watch page.** `http://127.0.0.1:7777` (the next free port if taken) shows every tool call with before and after screenshots, the target element boxed, and the exact text the AI received. Loopback only. Screenshots are taken only while the page is open. `AIB_DASHBOARD_PORT=off` disables it.
-- **Evidence trail.** After every action that changes the page, aib saves a screenshot and one log line to `%LOCALAPPDATA%\aib\evidence\<start>-<pid>\` (`0001-open.jpg`, ..., `log.jsonl`). None of it is sent to the AI. Typed text is never logged, only its length. Folders older than 14 days are deleted at startup.
+- **观察页。** `http://127.0.0.1:7777`（被占用则顺延）按顺序显示每次工具调用，附操作前后的截图、被点元素的框，以及 AI 收到的原文。仅监听本机回环地址；只在页面打开时才截图。`AIB_DASHBOARD_PORT=off` 关闭。
+- **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%LOCALAPPDATA%\aib\evidence\<启动时间>-<pid>\`。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。
 
-## Command line
+## 命令行
 
 ```
-aib <url> [--json]      print the reformed page and timings
-aib mcp                 run the MCP server
-aib login [url]         open the saved profile in a window to sign in
-aib clear [site] [-y]   forget one site, or the whole profile
+aib <url> [--json]      打印重构后的页面和耗时
+aib mcp                 运行 MCP 服务
+aib login [url]         用保存的配置目录开一个窗口登录
+aib clear [site] [-y]   清除一个站点，或整个配置目录
 ```
 
-## Configuration
+## 配置
 
-| Variable | Meaning |
+| 变量 | 含义 |
 |---|---|
-| `AIB_CHROME` | Path to the Chrome / Edge executable |
-| `AIB_VISION=1` | The model can look at pictures: offer `screenshot`, load pictures in the headless view, and mark what only a picture shows (`[3 canvas ...]`, `[5 image 300x150: no description]`, `[7 click: icon only]`). Off by default: the text view is the only view and no hint mentions a screenshot |
-| `AIB_PROFILE` | `temp` for a throwaway profile, or a directory to use instead of the default |
-| `AIB_HEADED=1` | Start visible instead of headless |
-| `AIB_HEADED_SITES` | File listing hosts that need a window, or `off` |
-| `AIB_AUTO_HANDOFF=off` | Report a verification page but do not pop up a window (unattended runs) |
-| `AIB_BUDGET` | Default characters per page of output |
-| `AIB_QUIET_MS` | How long the DOM must stay unchanged before a snapshot (default 150) |
-| `AIB_DASHBOARD_PORT` | Watch page port, or `off` |
-| `AIB_EVIDENCE` | `off`, or a directory for the evidence trail |
+| `AIB_CHROME` | Chrome / Edge 可执行文件路径 |
+| `AIB_VISION=1` | 模型能看图：提供 `screenshot`、`click_at`，无头模式加载图片，并标出只有图片才看得见的东西。默认关闭 |
+| `AIB_PROFILE` | `temp` 用临时配置目录，或指定一个目录代替默认值 |
+| `AIB_HEADED=1` | 一开始就用可见窗口，而不是无头 |
+| `AIB_HEADED_SITES` | 需要窗口的站点名单文件，或 `off` |
+| `AIB_AUTO_HANDOFF=off` | 遇到验证页只报告，不弹窗（无人值守时） |
+| `AIB_BUDGET` | 每页输出的默认字符数 |
+| `AIB_QUIET_MS` | DOM 静止多久才取快照（默认 150） |
+| `AIB_DASHBOARD_PORT` | 观察页端口，或 `off` |
+| `AIB_EVIDENCE` | `off`，或证据记录的目录 |
 
-## Playbooks
+## 代码结构
 
-[`playbooks/`](playbooks) holds short, plain-text notes that describe a site flow by intent and rough shape (no element ids, no credentials), so an AI can follow it faster the second time and adapt when a button changes. Example: [`tieba-post.md`](playbooks/tieba-post.md). A playbook never authorises a final publish, payment or send: that always needs the user's go-ahead.
+```
+src/
+  main.rs        入口和命令行
+  cdp/           DevTools 协议：client（收发、超时）、browser（启动与模式）、profile（配置目录）
+  session/       一个持久会话：标签页、导航、输入、等待页面稳定、截图
+  reform/        页面重构：快照 → 树 → 文本行；控件识别、折叠、表格、广告、验证页检测、视觉标记
+  mcp/           MCP 服务：工具列表、调度、分页渲染、截图的上下文说明
+  vision.rs      AIB_VISION 开关
+  dash.rs        观察页
+  evidence.rs    证据记录
+  sites.rs       需要窗口的站点名单
+```
 
-## Tests
+## 操作手册
 
-Unit tests run with `cargo test`. The end-to-end test suite (Python scripts that drive `aib mcp` over stdio against local test pages) is kept out of this repository.
+[`playbooks/`](playbooks) 放着简短的纯文本笔记，按意图和大致步骤描述某个网站的流程（不含元素编号和凭据），让 AI 第二次做得更快，按钮变了也能自己适应。例如 [`tieba-post.md`](playbooks/tieba-post.md)。手册不代表授权：最终的发布、付款、发送一定要用户明确同意。
 
-## Safety rules the tool is built around
+## 测试
 
-- The AI never enters credentials or solves verifications. It hands the page to the user.
-- Publishing, sending, buying and deleting need the user's explicit go-ahead.
-- Evidence and watch data stay on the local machine.
+单元测试用 `cargo test`。端到端测试是一组用 Python 通过 stdio 驱动 `aib mcp`、对着本地测试页面跑的脚本，没有放进这个仓库。
 
-## License
+## 安全原则
 
-No license has been chosen yet; all rights reserved until one is added.
+- AI 不输入凭据，也不通过验证；这些交给用户。
+- 发布、发送、购买、删除需要用户明确同意。
+- 证据和观察数据只留在本机。
+- 视觉能力默认关闭，打开后截图也只返回给调用方，不上传到任何第三方。
+
+## 许可证
+
+尚未选择许可证；在添加之前保留所有权利。
