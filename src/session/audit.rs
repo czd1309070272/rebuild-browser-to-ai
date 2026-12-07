@@ -13,6 +13,37 @@ const STORAGE_JS: &str = r#"(()=>{
   return out;
 })()"#;
 
+/// IndexedDB databases (stores, record counts, a few keys, the first record), Cache Storage and
+/// service workers. Read-only: databases are opened at their current version, so nothing upgrades.
+const IDB_JS: &str = r#"(async()=>{
+  const out={idb:[],caches:[],sw:[]};
+  const T=(p,ms)=>Promise.race([p,new Promise((_,r)=>setTimeout(()=>r(new Error('timed out')),ms))]);
+  const req=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});
+  try{
+    if(indexedDB.databases){
+      for(const d of await T(indexedDB.databases(),2000)){
+        const info={name:d.name,version:d.version,stores:[]};
+        try{
+          const db=await T(new Promise((res,rej)=>{const r=indexedDB.open(d.name);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>rej(new Error('blocked'));}),2000);
+          try{
+            for(const n of Array.from(db.objectStoreNames)){
+              const st=db.transaction(n,'readonly').objectStore(n);
+              const count=await T(req(st.count()),2000);
+              const keys=await T(req(st.getAllKeys(undefined,3)),2000);
+              let first=null; try{ const a=await T(req(st.getAll(undefined,1)),2000); if(a.length) first=JSON.stringify(a[0]); }catch(e){}
+              info.stores.push({name:n,keyPath:st.keyPath,autoIncrement:st.autoIncrement,indexes:Array.from(st.indexNames),count,keys:keys.map(k=>String(k)),first});
+            }
+          } finally { db.close(); }
+        }catch(e){ info.error=String(e&&e.message||e); }
+        out.idb.push(info);
+      }
+    }
+  }catch(e){ out.idbError=String(e&&e.message||e); }
+  try{ for(const k of await caches.keys()){ const c=await caches.open(k); out.caches.push({name:k,count:(await c.keys()).length}); } }catch(e){}
+  try{ for(const r of await navigator.serviceWorker.getRegistrations()) out.sw.push({scope:r.scope,state:(r.active||r.waiting||r.installing||{}).state||''}); }catch(e){}
+  return out;
+})()"#;
+
 /// Loading and rendering numbers. Resolves after a short moment so buffered observers have reported.
 const PERF_JS: &str = r#"new Promise(res=>{
   const desc=e=>{ if(!e) return ''; let s=e.tagName.toLowerCase(); if(e.id) s+='#'+e.id; else if(typeof e.className==='string'&&e.className.trim()) s+='.'+e.className.trim().split(/\s+/)[0]; return '<'+s+'>'; };
@@ -183,6 +214,73 @@ impl Session {
                 for r in rows {
                     let k = r["key"].as_str().unwrap_or("");
                     out.push(format!("  {k}  {}", value_text(k, r["value"].as_str().unwrap_or(""), reveal)));
+                }
+            }
+        }
+        if want("indexeddb") || want("caches") {
+            let r = self.call_json("Runtime.evaluate", json!({"expression": IDB_JS, "awaitPromise": true, "returnByValue": true})).await?;
+            if r.get("exceptionDetails").is_some() {
+                bail!("IndexedDB could not be read: {}", r["exceptionDetails"]["exception"]["description"].as_str().unwrap_or("script error"));
+            }
+            let v = &r["result"]["value"];
+            let explicit = |k: &str| kind == k;
+            if want("indexeddb") {
+                let dbs: Vec<&Value> = v["idb"].as_array().into_iter().flatten().filter(|d| filt(d["name"].as_str().unwrap_or("")) || d["stores"].as_array().is_some_and(|s| s.iter().any(|x| filt(x["name"].as_str().unwrap_or(""))))).collect();
+                if let Some(e) = v["idbError"].as_str() {
+                    out.push(format!("IndexedDB: not readable ({e})"));
+                } else if !dbs.is_empty() || explicit("indexeddb") {
+                    out.push(format!("IndexedDB ({} database{}):", dbs.len(), if dbs.len() == 1 { "" } else { "s" }));
+                    for d in dbs {
+                        let dn = d["name"].as_str().unwrap_or("");
+                        out.push(format!("  {dn} (version {})", d["version"]));
+                        if let Some(e) = d["error"].as_str() {
+                            out.push(format!("    not readable: {e}"));
+                        }
+                        for s in d["stores"].as_array().into_iter().flatten() {
+                            let sn = s["name"].as_str().unwrap_or("");
+                            let key = match &s["keyPath"] {
+                                Value::String(k) => format!("keyPath {k}"),
+                                Value::Array(a) => format!("keyPath [{}]", a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")),
+                                _ if s["autoIncrement"] == true => "auto keys".to_string(),
+                                _ => "out-of-line keys".to_string(),
+                            };
+                            let idx: Vec<&str> = s["indexes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+                            let secret = secret_name(sn) || secret_name(dn);
+                            let keys: Vec<&str> = s["keys"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+                            let mut line = format!("    {sn}: {} record{}, {key}", s["count"], if s["count"].as_u64() == Some(1) { "" } else { "s" });
+                            if !idx.is_empty() {
+                                line.push_str(&format!(", indexes [{}]", idx.join(", ")));
+                            }
+                            if !keys.is_empty() {
+                                line.push_str(&if secret && !reveal { format!(", keys «hidden; reveal=true shows them»") } else { format!(", first keys {}", keys.join(", ")) });
+                            }
+                            out.push(line);
+                            if reveal {
+                                if let Some(f) = s["first"].as_str() {
+                                    out.push(format!("      first record: {}", cut(f, 200)));
+                                }
+                            }
+                        }
+                    }
+                    if !reveal {
+                        out.push("  (record contents are not shown; reveal=true shows the first record of each store)".into());
+                    }
+                }
+            }
+            if want("caches") {
+                let cs: Vec<&Value> = v["caches"].as_array().into_iter().flatten().filter(|c| filt(c["name"].as_str().unwrap_or(""))).collect();
+                if !cs.is_empty() || explicit("caches") {
+                    out.push(format!("Cache Storage ({}):", cs.len()));
+                    for c in cs {
+                        out.push(format!("  {}  {} entries", c["name"].as_str().unwrap_or(""), c["count"]));
+                    }
+                }
+                let sw: Vec<&Value> = v["sw"].as_array().into_iter().flatten().collect();
+                if !sw.is_empty() || explicit("caches") {
+                    out.push(format!("Service workers ({}):", sw.len()));
+                    for w in sw {
+                        out.push(format!("  {}  {}", w["scope"].as_str().unwrap_or(""), w["state"].as_str().unwrap_or("")));
+                    }
                 }
             }
         }

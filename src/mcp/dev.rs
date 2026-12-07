@@ -165,9 +165,9 @@ pub(super) async fn wait_for(s: &mut Session, args: &Value) -> Result<String> {
             bail!("until must be one of present, gone, visible, hidden, enabled, disabled");
         }
         let mut t = t.clone();
-        let n = [&t["testid"], &t["css"], &t["text"]].iter().filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty())).count();
-        if n != 1 {
-            bail!("target needs exactly one of testid, css or text, e.g. {{\"text\": \"Send\"}}");
+        let set = |k: &str| t[k].as_str().is_some_and(|s| !s.trim().is_empty());
+        if set("testid") as usize + set("css") as usize + (set("text") || set("role")) as usize != 1 {
+            bail!("target needs one of testid, css, or text and/or role (optionally kind, nth and within), e.g. {{\"text\": \"Send\", \"role\": \"button\"}}");
         }
         t["until"] = json!(until);
         c["target"] = t;
@@ -184,8 +184,8 @@ pub(super) async fn wait_for(s: &mut Session, args: &Value) -> Result<String> {
 /// The `storage` tool: cookies and web storage of the page (own hosts only).
 pub(super) async fn storage(s: &mut Session, args: &Value) -> Result<String> {
     let kind = args["kind"].as_str().unwrap_or("all");
-    if !["all", "cookies", "local", "session"].contains(&kind) {
-        bail!("kind must be all, cookies, local or session, got {kind:?}");
+    if !["all", "cookies", "local", "session", "indexeddb", "caches"].contains(&kind) {
+        bail!("kind must be all, cookies, local, session, indexeddb or caches, got {kind:?}");
     }
     s.dev_storage(kind, args["contains"].as_str().unwrap_or(""), args["reveal"].as_bool() == Some(true)).await
 }

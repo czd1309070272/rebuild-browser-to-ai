@@ -92,15 +92,21 @@ fn nth(e: String, t: &Value) -> String {
 
 /// A locator for what the AI named with `target`.
 pub(super) fn target_expr(t: &Value) -> String {
+    // `within` scopes the search to the inside of a match of that selector
+    let root = match t["within"].as_str().filter(|w| !w.trim().is_empty()) {
+        Some(w) => format!("page.locator({})", js_str(w)),
+        None => "page".to_string(),
+    };
     let e = if let Some(v) = t["testid"].as_str() {
-        format!("page.getByTestId({})", js_str(v))
+        format!("{root}.getByTestId({})", js_str(v))
     } else if let Some(c) = t["css"].as_str() {
-        format!("page.locator({})", js_str(c))
+        format!("{root}.locator({})", js_str(c))
     } else {
-        let text = t["text"].as_str().unwrap_or("");
-        match t["kind"].as_str().and_then(role_of_kind) {
-            Some(r) => format!("page.getByRole({}, {{ name: {} }})", js_str(r), js_str(text)),
-            None => format!("page.getByText({})", js_str(text)),
+        let text = t["text"].as_str().filter(|x| !x.is_empty());
+        match (t["role"].as_str().or_else(|| t["kind"].as_str().and_then(role_of_kind)), text) {
+            (Some(r), Some(x)) => format!("{root}.getByRole({}, {{ name: {} }})", js_str(r), js_str(x)),
+            (Some(r), None) => format!("{root}.getByRole({})", js_str(r)),
+            (None, x) => format!("{root}.getByText({})", js_str(x.unwrap_or(""))),
         }
     };
     nth(e, t)
@@ -480,6 +486,17 @@ pub(super) fn clear() {
     f.password = false;
 }
 
+/// Where a test may be saved: a relative `.ts` path inside the folder aib runs in, nothing that
+/// climbs out of it and no hidden files.
+fn save_path(p: &str) -> Result<std::path::PathBuf> {
+    let path = std::path::Path::new(p);
+    let plain = path.components().all(|c| matches!(c, std::path::Component::Normal(n) if !n.to_string_lossy().starts_with('.')));
+    if path.is_absolute() || !plain || !(p.ends_with(".spec.ts") || p.ends_with(".test.ts")) {
+        bail!("save_to must be a relative path inside the current folder, ending in .spec.ts or .test.ts (like tests/login.spec.ts), got {p:?}");
+    }
+    Ok(path.to_path_buf())
+}
+
 /// The recorded flow as a Playwright test.
 pub(super) fn export(args: &Value) -> Result<String> {
     let name = args["name"].as_str().map(str::trim).filter(|n| !n.is_empty()).unwrap_or("recorded flow");
@@ -554,13 +571,27 @@ pub(super) fn export(args: &Value) -> Result<String> {
         let acts = body.len() - asserts;
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         s.push_str(&format!("\n// {} and {} recorded{}\n", plural(acts, "action"), plural(asserts, "assertion"), if start > 0 { " (from the last open)" } else { "" }));
+        s
+    };
+    let reply = match args["save_to"].as_str().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let path = save_path(p)?;
+            if path.exists() && args["overwrite"].as_bool() != Some(true) {
+                bail!("{} already exists: choose another save_to, or pass overwrite=true to replace it", path.display());
+            }
+            if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+                std::fs::create_dir_all(dir).map_err(|e| anyhow!("cannot create {}: {e}", dir.display()))?;
+            }
+            std::fs::write(&path, &out).map_err(|e| anyhow!("cannot write {}: {e}", path.display()))?;
+            format!("Saved the Playwright test to {} ({} lines). Run it with `npx playwright test {}`.", path.display(), out.lines().count(), path.display())
+        }
         // in a fence, so it can be saved as it is (the reply ends with a timing line of its own)
-        format!("Playwright test, ready to save as a .spec.ts file:\n\n```ts\n{s}```")
+        None => format!("Playwright test, ready to save as a .spec.ts file:\n\n```ts\n{out}```"),
     };
     if args["clear"].as_bool() == Some(true) {
         clear();
     }
-    Ok(out)
+    Ok(reply)
 }
 
 #[cfg(test)]

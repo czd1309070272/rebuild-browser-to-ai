@@ -17,14 +17,18 @@ const WAIT_JS: &str = r#"(c=>{
     const t=c.target,sel='a,button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=switch],[role=radio],[role=combobox],[role=tab],[role=menuitem],[role=option],[contenteditable=""],[contenteditable=true],[onclick]';
     let list=[];
     try{
+      // (within: only inside a match of that selector; _rolesel / _kindsel are filled in by aib)
+      const qa=s=>{ if(t.within==null) return Array.from(document.querySelectorAll(s));
+        const out=[]; for(const c of document.querySelectorAll(t.within)) for(const e of c.querySelectorAll(s)) if(!out.includes(e)) out.push(e); return out; };
+      const lab=e=>norm(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.title||(e.value&&typeof e.value==='string'?e.value:'')).toLowerCase();
+      const byText=all=>{ const w=norm(t.text).toLowerCase(); const ex=all.filter(e=>lab(e)===w); return ex.length?ex:all.filter(e=>lab(e).includes(w)); };
       if(t.testid!=null){const q=String(t.testid).replace(/\\/g,'\\\\').replace(/"/g,'\\"');
-        list=Array.from(document.querySelectorAll('[data-testid="'+q+'"],[data-test-id="'+q+'"],[data-test="'+q+'"],[data-cy="'+q+'"]'));}
-      else if(t.css!=null) list=Array.from(document.querySelectorAll(t.css));
-      else if(t.text!=null){const w=norm(t.text).toLowerCase();
-        const lab=e=>norm(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.title||(e.value&&typeof e.value==='string'?e.value:'')).toLowerCase();
-        const all=Array.from(document.querySelectorAll(sel));
-        const ex=all.filter(e=>lab(e)===w);
-        list=ex.length?ex:all.filter(e=>lab(e).includes(w));}
+        list=qa('[data-testid="'+q+'"],[data-test-id="'+q+'"],[data-test="'+q+'"],[data-cy="'+q+'"]');}
+      else if(t.css!=null) list=qa(t.css);
+      else if(t._rolesel!=null){ list=qa(t._rolesel); if(t.text!=null) list=byText(list); }
+      else if(t.text!=null) list=byText(qa(sel));
+      if(t._kindsel) list=list.filter(e=>e.matches(t._kindsel));
+      if(t.nth!=null) list=list[t.nth-1]?[list[t.nth-1]]:[];
     }catch(e){rows.push({k:'target',ok:false,got:'invalid selector',bad:true});}
     if(!rows.some(r=>r.bad)){
       const vis=e=>{const s=getComputedStyle(e),r=e.getBoundingClientRect();return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'&&parseFloat(s.opacity)>0;};
@@ -60,7 +64,20 @@ impl Session {
         let idle = c["network_idle"].as_bool() == Some(true);
         let start = Instant::now();
         let deadline = start + Duration::from_millis(timeout_ms);
-        let expr = format!("({WAIT_JS})({})", c);
+        // the page is given the selectors for `role` and `kind` (one table, kept in Rust)
+        let mut cc = c.clone();
+        if let Some(t) = cc.get_mut("target").and_then(|t| t.as_object_mut()) {
+            if let Some(r) = t.get("role").and_then(|r| r.as_str()).map(str::to_string) {
+                if !super::target::valid_role(&r) {
+                    bail!("role must be a plain ARIA role like button, link, textbox, checkbox or tab, got {r:?}");
+                }
+                t.insert("_rolesel".into(), json!(super::target::role_selector(&r)));
+            }
+            if let Some(k) = t.get("kind").and_then(|k| k.as_str()).and_then(super::target::kind_selector) {
+                t.insert("_kindsel".into(), json!(k));
+            }
+        }
+        let expr = format!("({WAIT_JS})({})", cc);
         let (mut sig, mut changed) = (String::new(), Instant::now());
         let mut busy_until = Instant::now();
         loop {

@@ -43,13 +43,15 @@ pub(super) struct Incoming {
     params: Option<Box<RawValue>>,
 }
 
+/// (cloning shares the one connection: the clones count and fail together)
+#[derive(Clone)]
 pub struct Cdp {
     tx: mpsc::UnboundedSender<Message>,
-    next_id: AtomicU64,
+    next_id: Arc<AtomicU64>,
     pending: Pending,
     events: broadcast::Sender<Event>,
     /// set once a command went unanswered: the page is frozen, so later commands fail at once
-    stalled: std::sync::atomic::AtomicBool,
+    stalled: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Cdp {
@@ -98,7 +100,7 @@ impl Cdp {
             }
         });
 
-        Ok(Self { tx, next_id: AtomicU64::new(1), pending, events, stalled: Default::default() })
+        Ok(Self { tx, next_id: Arc::new(AtomicU64::new(1)), pending, events, stalled: Default::default() })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {

@@ -83,8 +83,8 @@ cargo build --release
 | `steps` | 仅 `AIB_DEV=1`。一次提交一串调用（每步 `{tool, …该工具的参数}`），按顺序执行，遇到失败（报错、`check` 的 FAIL、`wait_for` 的 TIMEOUT）就停，并说明在第几步、当时页面是什么样。最后一步给完整回复，前面每步只有一行。执行前先检查整个列表；最多 30 步、180 秒 |
 | `evaluate` | 仅 `AIB_DEV=1`，且只在自己的主机上（`localhost`、回环、`*.localhost`、`*.test`、私有网段、`AIB_DEV_HOSTS`），其他站点拒绝。在页面里跑一段脚本并返回值，用来读界面上看不到的应用状态（store、全局变量、localStorage）。支持顶层 `await`，返回的 promise 会等；字符串原样返回，其余是 JSON（DOM 节点、函数、Map、Set、循环引用都有描述，不会失败）；抛错或 reject 返回错误信息和位置；`timeout` 默认 10 秒，最多 25 秒 |
 | `emulate` | 仅 `AIB_DEV=1`。改变页面看到的环境：`viewport`（mobile / tablet / laptop / desktop，或 `width`+`height`）、`color_scheme`、`reduced_motion`、`network`（offline / slow-3g / fast-3g / 4g，或 `latency_ms`+`download_kbps`）、`cpu_slowdown`、`geolocation`、`timezone`、`locale`。没提到的保持原样，`reset` 全部清除；对后续页面和新标签页一直有效。回复里写明页面实际看到了什么（尺寸、配色、时区…）。不改 User-Agent |
-| `export_test` | 仅 `AIB_DEV=1`。把本次会话里成功的操作导出成 Playwright 脚本（`name`、`from`=`start`/`last_open`、`base_url`、`clear`）。定位器优先 test id，其次角色+名称、placeholder、id，最后才是 CSS（标为不稳）；`check` / `wait_for` / `visual_diff` 只有通过的才写入；密码一律写成 `process.env.TEST_PASSWORD`，值不会进脚本 |
-| `storage` | 仅 `AIB_DEV=1`，且只在自己的主机上。cookie（含 flags）、localStorage、sessionStorage；名字像 token / secret / password / session 的值默认隐藏，`reveal=true` 才显示；可按 `kind`、`contains` 过滤 |
+| `export_test` | 仅 `AIB_DEV=1`。把本次会话里成功的操作导出成 Playwright 脚本（`name`、`from`=`start`/`last_open`、`base_url`、`clear`；`save_to` 直接写到当前目录内的 `*.spec.ts` / `*.test.ts`，已存在时拒绝，`overwrite=true` 才替换）。定位器优先 test id，其次角色+名称、placeholder、id，最后才是 CSS（标为不稳）；`check` / `wait_for` / `visual_diff` 只有通过的才写入；密码一律写成 `process.env.TEST_PASSWORD`，值不会进脚本 |
+| `storage` | 仅 `AIB_DEV=1`，且只在自己的主机上。cookie（含 flags）、localStorage、sessionStorage、IndexedDB（库、仓库、记录数、前几个 key）、Cache Storage 和 service worker（`kind=indexeddb` / `caches`）；名字像 token / secret / password / session 的值默认隐藏，`reveal=true` 才显示；可按 `kind`、`contains` 过滤 |
 | `perf` | 仅 `AIB_DEV=1`。TTFB、FCP、LCP、CLS（标 good / needs improvement / poor）、按类型的请求数和字节、DOM 节点数、JS 堆 |
 | `a11y` | 仅 `AIB_DEV=1`。静态无障碍检查（图片 alt、控件名称、语言、标题、层级、重复 id、tabindex、目标尺寸、对比度），按影响程度排序；不是完整审计 |
 | `visual_diff` | 仅 `AIB_VISION=1` 且 `AIB_DEV=1`。与基线图比对，只报告变了的百分比和区域（CSS px），不返回图片；`action=save` 存基线（默认 `./aib-baselines`，可用 `AIB_BASELINE_DIR`），`full_page`、`threshold`、`max_diff_percent`；变化处标红写到 `<name>.diff.png` |
@@ -98,7 +98,7 @@ cargo build --release
 
 - **每次回复都带一段 `[dev]`**：自上一条回复以来，页面抛了什么错、哪些请求失败了（方法、路径、状态码、耗时）；一切正常时只有一行 `no new errors`。
 - **`console` 和 `network`** 看细节，包括单个请求的响应体。
-- **按"是什么"定位**：`click`、`type`、`select`、`upload`、`inspect`、`check`（`fill` 每个字段）可以用 `target` 代替 `id`：`{"testid": "submit"}`、`{"text": "Sign in", "kind": "button"}`、`{"css": "li:last-child button"}`，重名时加 `nth`。每次对当前页面重新解析，重渲染后编号变了也找得到；多个匹配又没给 `nth` 时报错并列出候选。
+- **按"是什么"定位**：`click`、`type`、`select`、`upload`、`inspect`、`check`（`fill` 每个字段）可以用 `target` 代替 `id`：`{"testid": "submit"}`、`{"text": "Sign in", "kind": "button"}`、`{"css": "li:last-child button"}`、`{"role": "button", "text": "Delete", "within": "#card-b"}`（`role` 是 ARIA 角色，`within` 是只在其中查找的 CSS 选择器；`wait_for` 的 `target` 也支持），重名时加 `nth`。每次对当前页面重新解析，重渲染后编号变了也找得到；多个匹配又没给 `nth` 时报错并列出候选。
 - **异步页面用 `wait_for`**：等加载提示消失、列表出现，或用 `quiet_ms` 等流式回复结束，不用固定睡眠。
 - **一串操作用 `steps`**：`[{open}, {click}, {check}, …]` 一次提交一次返回，前面的步骤每步一行（落在哪、页面有没有报错），失败就停在那一步，并附上当时的页面，不用再追问"现在什么样"。
 - **读应用状态用 `evaluate`**（仅自己的主机）：`evaluate expression="localStorage.getItem('token') !== null"`、`await fetch('/api/me').then(r => r.json())`。它能读页面能读的一切，所以只对你自己的开发服务开放，别人的网站一律拒绝。
@@ -107,6 +107,7 @@ cargo build --release
 - **审计用 `storage`、`perf`、`a11y`**：看存储（密钥类的值默认隐藏）、性能指标和无障碍问题；`visual_diff` 用基线图查布局回归，只报告变化的区域。
 - **点不了会说原因**：每次 `click` 之后，如果元素被禁用、被遮挡、`pointer-events:none`、隐藏或在视口外，回复里会说明是哪一种、遮挡的是谁。`inspect` 看细节。
 - **`check`** 把"看起来对不对"变成确定的判断：`check id=5 value="a@b.com"` 不对时直接回 `actual "a@b.c"`，不用截图。
+- 自己主机上的 fetch / XHR / 文档请求，响应体在请求完成时就保存了（最近 60 条），页面跳转之后 `network id=N` 仍能看。
 - 响应体只对"自己的主机"开放：`localhost`、回环地址、`*.localhost`、`*.test`、私有网段，以及 `AIB_DEV_HOSTS`（逗号分隔）里列出的。`Authorization`、`Cookie` 等头一律隐藏。
 - 默认关闭：不记录任何东西，也没有这两个工具。设置它会在每个标签页上启用 `Runtime` 和 `Log` 事件，部分网站能察觉，所以只在测自己的页面时开。
 

@@ -76,7 +76,7 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 - 每次都对当前页面重新取快照再解析，所以页面重渲染、编号变了，同一个 `target` 仍指向同一个东西。回复开头会写明选中了谁：`(target {...} → [6 button: Create account])`。
 - `testid` 认 `data-testid`、`data-test-id`、`data-test`、`data-cy`；落在 `span` 或包装层上时，取里面或外面最近的可交互元素。
 - `text` 精确匹配优先于部分匹配。多个匹配又没给 `nth` 时报错并列出候选，不猜；没有匹配时列出页面上现有的元素。
-- 未做：`role` 和 `within`（在某个区域内找）。`text` 已经能覆盖多数场景。
+- 已补：`role`（ARIA 角色，含隐含角色：`<button>`、`input[type=submit]` 都是 button；和 `text` 一起用就是"角色+名称"）和 `within`（CSS 选择器，只在匹配它的元素里找）。导出时分别变成 `getByRole(...)` 和 `page.locator(within)....`。
 - 按文本、角色、`data-testid`、CSS 选择器定位（`click target={"testid":"submit"}`）
 - 页面刷新或重渲染后依然能找到
 
@@ -90,7 +90,7 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 - `quiet_ms`：可读文字这么久没变化，用于流式回复：不用知道回复的内容，等它不再变就行。配合 `no_text="停止生成"` 更稳。
 - `network_idle`：500 ms 内没有请求在途。流式 fetch 在结束前一直算在途；`EventSource` 和 `WebSocket` 本来就是长连接，不计入。注意 aib 的动作（点击等）本身已经会等网络安静，所以它主要用于页面自己定时发起的请求。
 - 回复末尾带 `[dev]` 回执，等待期间冒出的错误也会报。页面读不出来（正在跳转或脚本报错）时当作未满足，不会误判通过。
-- 未做：`target` 的 `kind` 和 `nth`（`wait_for` 里 `target` 只认 testid、css、text）。
+- 已补：`wait_for` 的 `target` 现在和别的工具一样支持 `kind`、`nth`、`role`、`within`（`nth` 超出范围算 0 个匹配）。
 
 **7. 批量步骤 `steps`**（已做，`AIB_DEV=1`）：一次提交一串操作（打开、填、点、检查），一次返回，遇到失败就停并说明在第几步。减少往返。
 - 实现：每步是 `{tool, …该工具自己的参数}`，`target` 照常可用。执行前先校验整个列表（缺 `tool`、未知工具、超过 30 步都直接报错），所以第 7 步写错不会留下前 6 步已经做完的半成品。
@@ -125,7 +125,8 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 - `check`、`wait_for`、`visual_diff` 只有 PASS 时才写入，变成 `expect(...)`；`emulate` 变成 `setViewportSize` / `emulateMedia` / `setOffline` 等，时区、语言、移动端等放进 `test.use({...})`。
 - 密码框永远写成 `process.env.TEST_PASSWORD ?? ''`，值不会进脚本（包括用 `target` 定位时）。`evaluate`、`click_at`、切换标签页写成注释。
 - 参数：`name`、`from`（`start` | `last_open`）、`base_url`、`clear`。
-- 未做：把脚本直接写到文件、导出 `steps` 的失败分支。
+- 已补：`save_to` 直接写文件。只接受当前目录内、以 `.spec.ts` 或 `.test.ts` 结尾的相对路径（拒绝绝对路径、`..`、隐藏目录）；已存在时拒绝，除非 `overwrite=true`。
+- 未做：导出 `steps` 的失败分支。
 
 **11. `visual_diff`**（已做，需 `AIB_VISION=1` 和 `AIB_DEV=1`）：与基线图做像素对比，只报告变了的百分比和区域（CSS px），不把图交给模型。
 - `action=save` 保存基线，默认存到 `./aib-baselines`，可用 `AIB_BASELINE_DIR` 改；名字只能是文件名（字母数字 `.` `_` `-`）。
@@ -136,7 +137,10 @@ aib 已经有的底子：文本化的页面、按编号操作（不靠坐标）�
 - `storage`（仅自己的主机）：cookie（含 flags）、localStorage、sessionStorage；名字像 token、secret、password、auth、session、jwt、key、csrf 等的值默认隐藏，`reveal=true` 才显示。可按 `kind`、`contains` 过滤。
 - `perf`：TTFB、FCP、LCP、CLS（标 good / needs improvement / poor）、按类型的请求数和字节、DOM 节点数、JS 堆。
 - `a11y`：自带的静态检查（图片 alt、控件名称、语言、标题、层级、重复 id、tabindex、目标尺寸、对比度等），按影响程度排序，并明说"不是完整审计"。
-- 未做：IndexedDB、Service Worker 缓存、Lighthouse 级别的评分。
+- 已补：`storage` 增加 `kind=indexeddb`（数据库、版本、对象仓库、记录数、索引、前几个 key；以只读方式按当前版本打开，不会触发升级；记录内容默认不显示，`reveal=true` 显示每个仓库的第一条；名字像密钥的仓库连 key 也隐藏）和 `kind=caches`（Cache Storage 和 service worker）。`all` 在有数据时才列出这两类。
+- 未做：Lighthouse 级别的评分。
+
+**响应体在页面跳转后读不到**（已补）：记录器在每个请求完成时，对自己主机上的 fetch / XHR / 文档请求立刻取下响应体并保存（最多 60 条，每条最多 32000 字符，超过 1 MB 的不取），`network id=N` 优先读保存的，所以跳转之后还能看。其他主机的请求不取。
 
 **顺带修复**：只改 `#fragment` 的 `open`（单页应用的 hash 路由）原来要等满 20 秒，因为同一文档内的跳转永远不会触发 load 事件；现在不再等，0.01 秒返回。
 

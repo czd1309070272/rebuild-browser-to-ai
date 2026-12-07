@@ -10,6 +10,11 @@ const CONSOLE_MAX: usize = 500;
 const NET_MAX: usize = 1000;
 const TEXT_MAX: usize = 400;
 const HEADER_MAX: usize = 40;
+/// How many saved response bodies are kept, and how much of one (in characters).
+const BODIES_MAX: usize = 60;
+const BODY_KEEP: usize = 32_000;
+/// Only requests that carry application data are saved; scripts, styles and images are not.
+const BODY_KINDS: &[&str] = &["Fetch", "XHR", "Document"];
 
 #[derive(Clone, Debug)]
 pub struct Console {
@@ -53,6 +58,9 @@ pub struct Log {
     seq: u64,
     pub console: VecDeque<Console>,
     pub net: VecDeque<Req>,
+    /// Response bodies of the developer's own API calls and pages, saved when each request
+    /// finished: the browser throws them away on the next navigation. Newest last.
+    bodies: VecDeque<(Option<String>, String, String)>,
 }
 
 pub type Shared = Arc<Mutex<Log>>;
@@ -77,6 +85,14 @@ impl Log {
 
     fn req_mut(&mut self, sid: &Option<String>, id: &str) -> Option<&mut Req> {
         self.net.iter_mut().rev().find(|r| r.id == id && &r.sid == sid)
+    }
+
+    fn keep_body(&mut self, sid: Option<String>, id: String, text: String) {
+        self.bodies.retain(|(s, i, _)| !(s == &sid && i == &id));
+        self.bodies.push_back((sid, id, text));
+        while self.bodies.len() > BODIES_MAX {
+            self.bodies.pop_front();
+        }
     }
 
     fn event(&mut self, method: &str, sid: Option<String>, v: &Value) {
@@ -189,6 +205,7 @@ impl Log {
 /// Start listening on `cdp`; the log lives as long as the connection.
 pub fn spawn(cdp: &Cdp) -> Shared {
     let log: Shared = Arc::default();
+    let cdp = cdp.clone();
     let mut rx = cdp.subscribe();
     let shared = log.clone();
     tokio::spawn(async move {
@@ -208,7 +225,32 @@ pub fn spawn(cdp: &Cdp) -> Shared {
                         continue;
                     }
                     if let Ok(v) = serde_json::from_str::<Value>(e.params.get()) {
-                        shared.lock().unwrap().event(&e.method, e.session_id.clone(), &v);
+                        let wanted = {
+                            let mut g = shared.lock().unwrap();
+                            g.event(&e.method, e.session_id.clone(), &v);
+                            // a finished call to one of the developer's own hosts: save its body now
+                            if e.method == "Network.loadingFinished" {
+                                let id = v["requestId"].as_str().unwrap_or("");
+                                g.net.iter().rev().find(|r| r.id == id && r.sid == e.session_id).filter(|r| {
+                                    BODY_KINDS.contains(&r.kind.as_str()) && r.bytes.is_some_and(|b| b <= 1_000_000) && crate::dev::dev_host(crate::dev::url_host(&r.url))
+                                }).map(|r| (r.id.clone(), r.sid.clone()))
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((id, sid)) = wanted {
+                            let (cdp, shared) = (cdp.clone(), shared.clone());
+                            tokio::spawn(async move {
+                                let Ok(res) = cdp.send("Network.getResponseBody", json!({"requestId": id}), sid.as_deref()).await else { return };
+                                let Ok(v) = serde_json::from_str::<Value>(res.get()) else { return };
+                                let text = if v["base64Encoded"].as_bool() == Some(true) {
+                                    format!("(binary, {} bytes)", v["body"].as_str().map_or(0, |b| b.len() * 3 / 4))
+                                } else {
+                                    v["body"].as_str().unwrap_or("").chars().take(BODY_KEEP).collect()
+                                };
+                                shared.lock().unwrap().keep_body(sid, id, text);
+                            });
+                        }
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
@@ -257,13 +299,20 @@ impl Session {
 
     /// The body of a finished request, as text (capped), when the browser still has it.
     pub async fn dev_body(&self, r: &Req, cap: usize) -> Result<String> {
-        let res = self.cdp().send("Network.getResponseBody", json!({"requestId": r.id}), r.sid.as_deref()).await?;
-        let v: Value = serde_json::from_str(res.get())?;
-        if v["base64Encoded"].as_bool() == Some(true) {
-            return Ok(format!("(binary, {} bytes)", v["body"].as_str().map_or(0, |b| b.len() * 3 / 4)));
-        }
-        let body = v["body"].as_str().unwrap_or("");
-        Ok(if body.chars().count() > cap { format!("{}… ({} chars in all)", body.chars().take(cap).collect::<String>(), body.chars().count()) } else { body.to_string() })
+        // saved when the request finished, so it is still here after the page has navigated away
+        let saved = self.log.as_ref().and_then(|l| l.lock().unwrap().bodies.iter().rev().find(|(s, i, _)| s == &r.sid && i == &r.id).map(|(_, _, t)| t.clone()));
+        let body = match saved {
+            Some(t) => t,
+            None => {
+                let res = self.cdp().send("Network.getResponseBody", json!({"requestId": r.id}), r.sid.as_deref()).await?;
+                let v: Value = serde_json::from_str(res.get())?;
+                if v["base64Encoded"].as_bool() == Some(true) {
+                    return Ok(format!("(binary, {} bytes)", v["body"].as_str().map_or(0, |b| b.len() * 3 / 4)));
+                }
+                v["body"].as_str().unwrap_or("").to_string()
+            }
+        };
+        Ok(if body.chars().count() > cap { format!("{}… ({} chars in all)", body.chars().take(cap).collect::<String>(), body.chars().count()) } else { body })
     }
 }
 
