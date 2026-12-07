@@ -66,6 +66,51 @@ impl Session {
         Ok(())
     }
 
+    /// Click at a point of the page for things that have no element id (a canvas, a map, a drawn
+    /// control). `(x, y)` are CSS px from the top-left of the viewport, or, with an element `id`, from
+    /// the top-left of that element. Returns where the click landed in viewport px.
+    pub async fn click_at(&mut self, x: f64, y: f64, id: Option<u32>) -> Result<(f64, f64)> {
+        let (px, py) = match id {
+            Some(id) => {
+                let [bx, by, w, h] = self
+                    .element_box(id)
+                    .await
+                    .ok_or_else(|| anyhow!("element {id} has no visible box to click in (call read to refresh ids)"))?;
+                if x < 0.0 || y < 0.0 || x > w || y > h {
+                    bail!("({x}, {y}) is outside element {id}, which is {}x{} px: give x 0-{} and y 0-{} counted from its top-left corner", w as i64, h as i64, w as i64, h as i64);
+                }
+                (bx + x, by + y)
+            }
+            None => {
+                let (_, vh, _) = self.viewport().await;
+                let vw = self.eval("innerWidth").await.ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
+                if x < 0.0 || y < 0.0 || x >= vw || y >= vh {
+                    bail!("({x}, {y}) is outside the viewport, which is {}x{} px: take a new screenshot and read the position again", vw as i64, vh as i64);
+                }
+                (x, y)
+            }
+        };
+        let mut ev = self.cdp().subscribe();
+        self.click_point(px, py).await?;
+        self.last_click = Some((px, py));
+        self.after_action(&mut ev).await;
+        Ok((px, py))
+    }
+
+    /// Real mouse events at a viewport point: move, press, release.
+    async fn click_point(&self, x: f64, y: f64) -> Result<()> {
+        for (ty, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+            self.cdp()
+                .send(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": ty, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1}),
+                    self.s(),
+                )
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(super) async fn do_click(&self, bid: i64) -> Result<()> {
         let _ = self
             .cdp()
@@ -73,18 +118,7 @@ impl Session {
             .await;
         let center = self.center(bid).await;
         match center {
-            Some((x, y)) => {
-                for (ty, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
-                    self.cdp()
-                        .send(
-                            "Input.dispatchMouseEvent",
-                            json!({"type": ty, "x": x, "y": y, "button": "left",
-                                   "buttons": buttons, "clickCount": 1}),
-                            self.s(),
-                        )
-                        .await?;
-                }
-            }
+            Some((x, y)) => self.click_point(x, y).await?,
             // no box (e.g. covered/zero-size): fall back to a synthetic click
             None => {
                 self.call_on(bid, "function(){this.click()}", json!([])).await?;

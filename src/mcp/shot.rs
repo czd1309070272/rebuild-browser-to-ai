@@ -23,27 +23,49 @@ fn clip(s: &str, max: usize) -> String {
 
 /// The picture and the text that goes with it, or why there is none.
 pub(super) async fn take(s: &Session, args: &Value) -> std::result::Result<(Vec<u8>, String), String> {
+    let grid = args["grid"].as_bool() == Some(true);
     match args["id"].as_u64() {
         Some(id) => {
             let id = id as u32;
             if s.element(id).is_none() {
                 return Err(format!("unknown element id {id}; call read to refresh ids"));
             }
-            let (img, _) = s.screenshot_of(id).await.ok_or_else(|| {
+            let (img, _) = s.screenshot_of(id, grid).await.ok_or_else(|| {
                 format!("element {id} has no visible box to take a picture of (hidden, or the page changed: call read)")
             })?;
-            Ok((img, element_text(s, id)))
+            let mut text = element_text(s, id);
+            if grid {
+                text += "\nThe grid numbers are px from this element's top-left corner: the x and y that click_at takes with id.";
+            }
+            Ok((img, text))
         }
-        None if args["marks"].as_bool() == Some(false) => {
+        None if args["marks"].as_bool() == Some(false) && !grid => {
             let (img, _) = s.screenshot().await.ok_or("could not take the screenshot")?;
             Ok((img, viewport_text(s, &[]).await))
         }
         None => {
-            let shot = s.marked_screenshot().await.ok_or("could not take the screenshot")?;
-            let text = viewport_text(s, &shot.marked).await;
+            let marks = args["marks"].as_bool() != Some(false);
+            let shot = s.marked_screenshot(grid, None, marks).await.ok_or("could not take the screenshot")?;
+            let mut text = viewport_text(s, &shot.marked).await;
+            if grid {
+                text += "\nThe grid numbers are px from the top-left corner of the viewport: the x and y that click_at takes.";
+            }
             Ok((shot.img, text))
         }
     }
+}
+
+/// The picture that follows a `click_at`: the viewport with a red cross where the click landed, so
+/// the reader can see whether it hit what it meant to.
+pub(super) async fn landing(s: &Session) -> Option<(Vec<u8>, String)> {
+    let (x, y) = s.last_click?;
+    let shot = s.marked_screenshot(false, Some((x, y)), true).await?;
+    let text = format!(
+        "Clicked at ({}, {}); the red cross on the picture is where. If it is not on the control you meant, read the position again and call click_at again.",
+        x.round() as i64,
+        y.round() as i64
+    );
+    Some((shot.img, text))
 }
 
 /// Which line of the page an element is on: the lines to search, and its index.

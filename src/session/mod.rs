@@ -56,6 +56,8 @@ pub struct Session {
     pub last_view: std::collections::HashSet<String>,
     /// top of the previous scroll's viewport (content can lazy-load into an area already passed)
     pub last_view_top: Option<f64>,
+    /// where the last `click_at` landed (viewport px), so the picture that follows can mark it
+    pub last_click: Option<(f64, f64)>,
 }
 
 /// Per-tab setup: domains, DOM-quiet tracker, and (headless only) speed-ups.
@@ -117,7 +119,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None })
     }
 
     // ---------- tabs ----------

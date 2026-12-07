@@ -98,6 +98,15 @@ pub async fn serve() -> Result<()> {
                         }
                     }
                 }
+                if ok && name == "click_at" {
+                    if let Some((img, head)) = match session.as_ref() {
+                        Some(s) => shot::landing(s).await,
+                        None => None,
+                    } {
+                        picture = Some(img);
+                        text = format!("{head}\n\n{text}");
+                    }
+                }
                 call_info = Some((name.clone(), args.clone(), ok, ms));
                 if let Some(d) = &dash {
                     let mut d = d.lock().unwrap();
@@ -239,7 +248,7 @@ sign-ins and cookies from it are not kept",
     let mut fill_note: Option<String> = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
     // options, suggestions, dialogs) when they land outside the part of the page shown
-    let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "type" | "select" | "fill" | "upload")
+    let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "select" | "fill" | "upload")
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.elements.iter().map(|e| e.backend_node_id).collect())))
         .flatten();
 
@@ -290,6 +299,13 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             ));
         }
         "click" => s.click(uint("id")?).await?,
+        "click_at" => {
+            if !crate::vision::enabled() {
+                return Err(anyhow!("click_at is not available here: click by element id"));
+            }
+            let num = |k: &str| args[k].as_f64().ok_or_else(|| anyhow!("missing number `{k}`"));
+            s.click_at(num("x")?, num("y")?, args["id"].as_u64().map(|v| v as u32)).await?;
+        }
         "type" => s.type_text(uint("id")?, &string("text")?, args["submit"].as_bool().unwrap_or(false)).await?,
         "select" => s.select(uint("id")?, &string("value")?).await?,
         "upload" => {

@@ -13,7 +13,9 @@ pub(super) fn tools() -> Value {
         {"name": "find", "description": "Search the current page (including collapsed regions) for text and return only the matching lines with their section. Much cheaper than reading a long page to look for something. Content that loads lazily (comments, infinite lists) only exists after it has been scrolled into view.",
          "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "budget": budget}, "required": ["query"]}},
         {"name": "screenshot", "description": "Picture of the page, for what the text cannot say: drawn content (canvas, charts, maps), pictures without a description, icon-only controls, odd layouts. With id it shows just that element (ids of canvas / image / icon-only marks in the page text work; any element id does), which is much cheaper than the whole viewport. Without id it shows the viewport with the ids of the elements on it drawn over them, so what you see lines up with what you can click. Every picture comes with its page, section, nearby text and what the page's own markup says about it.",
-         "inputSchema": {"type": "object", "properties": {"id": id, "marks": {"type": "boolean", "description": "viewport picture only: draw the element ids on it (default true)"}}}},
+         "inputSchema": {"type": "object", "properties": {"id": id, "marks": {"type": "boolean", "description": "viewport picture only: draw the element ids on it (default true)"}, "grid": {"type": "boolean", "description": "draw a coordinate grid (numbers in px from the picture's top-left corner) to read positions off for click_at; default false"}}}},
+        {"name": "click_at", "description": "Click a point by coordinates, for what has no element id: a canvas, a map, a chart or a self-drawn control. Take screenshot with grid=true first and read the position off the grid numbers. x, y are px from the top-left corner of the viewport; with id (e.g. a canvas) they are px from that element's top-left corner, as the grid on screenshot id=N shows. Returns the picture with a red cross where the click landed, then the page text: check the cross is on the control you meant. Prefer click by id whenever the control has one.",
+         "inputSchema": {"type": "object", "properties": {"x": {"type": "number"}, "y": {"type": "number"}, "id": {"type": "integer", "description": "make x, y relative to this element instead of the viewport"}, "budget": budget}, "required": ["x", "y"]}},
         {"name": "outline", "description": "List the headings of the current page with their sizes, numbered; then read section=N reads just that part. Use it on long pages.",
          "inputSchema": {"type": "object", "properties": {"budget": budget}}},
         {"name": "expand", "description": "Show a collapsed region (the 'expand region N' placeholders) from the current page.",
@@ -43,5 +45,5 @@ pub(super) fn tools() -> Value {
     if crate::vision::enabled() {
         return all;
     }
-    Value::Array(all.as_array().into_iter().flatten().filter(|t| t["name"] != "screenshot").cloned().collect())
+    Value::Array(all.as_array().into_iter().flatten().filter(|t| t["name"] != "screenshot" && t["name"] != "click_at").cloned().collect())
 }

@@ -13,7 +13,21 @@ const MARK_MIN: f64 = 6.0;
 /// Draws a numbered, coloured box for every element in `m` over the page, on a layer that takes no
 /// clicks. Colours: blue link, red button / click, orange picture or canvas, green anything else.
 const MARKS_JS: &str = "(m)=>{const r=document.createElement('div');r.id='__aib_marks';r.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647';const col={link:'#1a73e8',button:'#d93025',click:'#d93025',image:'#e8710a',canvas:'#e8710a',iframe:'#e8710a',embed:'#e8710a'};for(const e of m){const c=col[e.kind]||'#188038';const b=document.createElement('div');b.style.cssText='position:absolute;box-sizing:border-box;border:2px solid '+c+';left:'+e.x+'px;top:'+e.y+'px;width:'+e.w+'px;height:'+e.h+'px';const t=document.createElement('div');t.textContent=e.id;t.style.cssText='position:absolute;left:-2px;top:'+(e.y<18?'0':'-18px')+';font:bold 13px/16px Arial,sans-serif;color:#fff;background:'+c+';padding:0 3px;white-space:nowrap';b.appendChild(t);r.appendChild(b)}document.documentElement.appendChild(r)}";
-const MARKS_OFF_JS: &str = "(()=>{const r=document.getElementById('__aib_marks');if(r)r.remove()})()";
+/// A coordinate grid over the box `g` {x,y,w,h,step} (viewport px): a line and a number every `step`
+/// px, numbers counted from the box's top-left corner and repeated on all four edges. These are the
+/// numbers `click_at` takes, so the reader reads a position off the picture instead of guessing it.
+const GRID_JS: &str = "(g)=>{const r=document.createElement('div');r.id='__aib_grid';r.style.cssText='position:fixed;left:'+g.x+'px;top:'+g.y+'px;width:'+g.w+'px;height:'+g.h+'px;pointer-events:none;z-index:2147483646;overflow:hidden';const a=(css,t)=>{const d=document.createElement('div');d.style.cssText='position:absolute;'+css;if(t!==undefined){d.textContent=t;d.style.cssText+=';font:bold 11px/12px Arial,sans-serif;color:#fff;background:rgba(0,0,0,.7);padding:0 2px;white-space:nowrap'}r.appendChild(d)};for(let v=0;v<=g.w;v+=g.step){a('left:'+v+'px;top:0;width:1px;height:100%;background:rgba(255,0,255,.5)');a('left:'+(v+1)+'px;top:0',v);a('left:'+(v+1)+'px;bottom:0',v)}for(let v=g.step;v<=g.h;v+=g.step){a('top:'+v+'px;left:0;height:1px;width:100%;background:rgba(255,0,255,.5)');a('top:'+(v+1)+'px;left:0',v);a('top:'+(v+1)+'px;right:0',v)}document.documentElement.appendChild(r)}";
+/// A red cross with its coordinates where a click landed (viewport px).
+const CROSS_JS: &str = "(p)=>{const r=document.createElement('div');r.id='__aib_cross';r.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483647';const a=(css)=>{const d=document.createElement('div');d.style.cssText='position:absolute;background:#e00;box-shadow:0 0 0 1px #fff;'+css;r.appendChild(d)};a('left:'+(p.x-14)+'px;top:'+(p.y-1)+'px;width:29px;height:3px');a('left:'+(p.x-1)+'px;top:'+(p.y-14)+'px;width:3px;height:29px');const t=document.createElement('div');t.textContent=Math.round(p.x)+','+Math.round(p.y);t.style.cssText='position:absolute;left:'+(p.x+8)+'px;top:'+(p.y+8)+'px;font:bold 12px/14px Arial,sans-serif;color:#fff;background:#e00;padding:0 3px';r.appendChild(t);document.documentElement.appendChild(r)}";
+const OVERLAYS_OFF_JS: &str = "(()=>{for(const i of ['__aib_marks','__aib_grid','__aib_cross']){const r=document.getElementById(i);if(r)r.remove()}})()";
+
+/// Grid spacing for a picture `extent` px across: about a dozen lines, on round numbers.
+fn grid_step(extent: f64) -> f64 {
+    [5.0, 10.0, 20.0, 25.0, 50.0, 100.0, 200.0, 250.0, 500.0]
+        .into_iter()
+        .min_by(|a, b| (a - extent / 12.0).abs().total_cmp(&(b - extent / 12.0).abs()))
+        .unwrap_or(100.0)
+}
 
 /// A viewport picture and the ids drawn on it, in page order.
 pub struct Shot {
@@ -28,16 +42,16 @@ impl Session {
 
     /// A picture of one element, long edge capped so it stays cheap. The page is scrolled to it for
     /// the picture (so lazy content loads) and put back where it was.
-    pub async fn screenshot_of(&self, id: u32) -> Option<(Vec<u8>, f64)> {
+    pub async fn screenshot_of(&self, id: u32, grid: bool) -> Option<(Vec<u8>, f64)> {
         let at = self.eval("[pageXOffset,pageYOffset]").await.ok();
-        let shot = self.shoot_element(id).await;
+        let shot = self.shoot_element(id, grid).await;
         if let Some(a) = at {
             let _ = self.eval(&format!("scrollTo({},{})", a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0))).await;
         }
         shot
     }
 
-    async fn shoot_element(&self, id: u32) -> Option<(Vec<u8>, f64)> {
+    async fn shoot_element(&self, id: u32, grid: bool) -> Option<(Vec<u8>, f64)> {
         use base64::Engine;
         let [x, y, w, h] = self.element_box(id).await?;
         if w < 1.0 || h < 1.0 {
@@ -64,6 +78,10 @@ impl Session {
         let (ox, oy) = (off[0].as_f64().unwrap_or(0.0), off[1].as_f64().unwrap_or(0.0));
         let (w, h) = (w.min(CLIP_MAX), h.min(CLIP_MAX));
         let scale = (SHOT_EDGE / w.max(h)).min(1.0);
+        if grid {
+            let g = json!({"x": x, "y": y, "w": w, "h": h, "step": grid_step(w.max(h))});
+            let _ = self.eval(&format!("({GRID_JS})({g})")).await;
+        }
         let r = self
             .cdp()
             .send(
@@ -72,8 +90,11 @@ impl Session {
                        "clip": {"x": x + ox, "y": y + oy, "width": w, "height": h, "scale": scale}}),
                 self.s(),
             )
-            .await
-            .ok()?;
+            .await;
+        if grid {
+            let _ = self.eval(OVERLAYS_OFF_JS).await;
+        }
+        let r = r.ok()?;
         let v: Value = serde_json::from_str(r.get()).ok()?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()?;
         Some((bytes, w))
@@ -110,7 +131,7 @@ impl Session {
     /// The viewport with every element on it numbered by its id, so what the reader sees lines up
     /// with the ids it can click. Boxes are measured live (the page may have moved since the last
     /// read); the numbers are drawn on a temporary layer that is removed right after the capture.
-    pub async fn marked_screenshot(&self) -> Option<Shot> {
+    pub async fn marked_screenshot(&self, grid: bool, cross: Option<(f64, f64)>, marks: bool) -> Option<Shot> {
         let v = self.eval("[innerWidth,innerHeight,pageXOffset,pageYOffset]").await.ok()?;
         let n = |k: usize| v[k].as_f64().unwrap_or(0.0);
         let (vw, vh, sx, sy) = (n(0), n(1), n(2), n(3));
@@ -121,25 +142,32 @@ impl Session {
             .iter()
             .filter(|e| {
                 let [x, y, w, h] = e.rect;
-                w >= MARK_MIN && h >= MARK_MIN && w * h <= 0.5 * vw * vh && x + w > sx && x < sx + vw && y + h > sy && y < sy + vh
+                marks && w >= MARK_MIN && h >= MARK_MIN && w * h <= 0.5 * vw * vh && x + w > sx && x < sx + vw && y + h > sy && y < sy + vh
             })
             .take(MARKS_MAX * 2)
             .collect();
         let boxes = futures_util::future::join_all(cands.iter().map(|e| self.live_box(e.backend_node_id))).await;
-        let mut marks = Vec::new();
+        let mut layer = Vec::new();
         let mut marked = Vec::new();
         for (e, b) in cands.iter().zip(boxes) {
             let Some([x, y, w, h]) = b else { continue };
             if w < MARK_MIN || h < MARK_MIN || x + w <= 0.0 || y + h <= 0.0 || x >= vw || y >= vh || marked.len() >= MARKS_MAX {
                 continue;
             }
-            marks.push(json!({"id": e.id, "kind": e.kind, "x": x, "y": y, "w": w, "h": h}));
+            layer.push(json!({"id": e.id, "kind": e.kind, "x": x, "y": y, "w": w, "h": h}));
             marked.push(e.id);
         }
-        let expr = format!("({MARKS_JS})({})", Value::Array(marks));
+        let expr = format!("({MARKS_JS})({})", Value::Array(layer));
         let _ = self.eval(&expr).await;
+        if grid {
+            let g = json!({"x": 0, "y": 0, "w": vw, "h": vh, "step": grid_step(vw.max(vh))});
+            let _ = self.eval(&format!("({GRID_JS})({g})")).await;
+        }
+        if let Some((x, y)) = cross {
+            let _ = self.eval(&format!("({CROSS_JS})({})", json!({"x": x, "y": y}))).await;
+        }
         let shot = self.screenshot().await;
-        let _ = self.eval(MARKS_OFF_JS).await;
+        let _ = self.eval(OVERLAYS_OFF_JS).await;
         Some(Shot { img: shot?.0, marked })
     }
 }
