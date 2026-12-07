@@ -185,6 +185,9 @@ struct Ctx<'a> {
     pending_depth: Option<usize>,
     /// interactive elements emitted on the current line so far
     els_in_line: usize,
+    /// (right edge, top, bottom) of the last text box added to the current line, so two inline
+    /// pieces that the page lays out apart (CSS blocks, margins, flex gaps) don't get glued.
+    prev_text: Option<(f64, f64, f64)>,
     cur_y: Option<f64>,
     last_y: f64,
     /// hrefs of the last few links, to drop duplicate links to the same destination
@@ -272,6 +275,7 @@ impl<'a> Ctx<'a> {
             reply_stack: Vec::new(),
             pending_depth: None,
             els_in_line: 0,
+            prev_text: None,
             cur_y: None,
             last_y: 0.0,
             recent_hrefs: Vec::new(),
@@ -813,6 +817,7 @@ impl<'a> Ctx<'a> {
         self.cur.clear();
         self.cur_y = None;
         self.els_in_line = 0;
+        self.prev_text = None;
         self.plain = 0;
     }
 
@@ -1025,6 +1030,24 @@ impl<'a> Ctx<'a> {
             3 => {
                 if self.text_visible(i) {
                     let v = self.s(self.n.node_value[i]);
+                    // Layout, not markup, decides whether two pieces touch: if this text sits
+                    // below or clearly right of the previous one, keep them apart.
+                    if !v.trim().is_empty() {
+                        if let Some(b) = self.bounds(i).filter(|b| b.len() >= 4 && b[2] > 0.0) {
+                            if let Some((right, top, bottom)) = self.prev_text {
+                                let stacked = b[1] >= bottom - 1.0 && b[1] > top + 1.0;
+                                let gap = b[0] - right > 1.5;
+                                if (stacked || gap)
+                                    && !self.cur.is_empty()
+                                    && !self.cur.ends_with(' ')
+                                    && !v.starts_with(char::is_whitespace)
+                                {
+                                    self.cur.push(' ');
+                                }
+                            }
+                            self.prev_text = Some((b[0] + b[2], b[1], b[1] + b[3]));
+                        }
+                    }
                     match is_count(v).then(|| self.number_label(self.n.parent_index[i])).flatten() {
                         Some(lbl) => {
                             let lead = if v.starts_with(char::is_whitespace) { " " } else { "" };
