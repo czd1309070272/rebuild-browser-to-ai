@@ -22,7 +22,10 @@ use tokio::{
 use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 type Reply = Result<Box<RawValue>, String>;
-type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>;
+/// How long one browser command may stay unanswered.
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+type Pending =Arc<Mutex<HashMap<u64, oneshot::Sender<Reply>>>>;
 
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
@@ -48,9 +51,15 @@ pub struct Cdp {
     next_id: AtomicU64,
     pending: Pending,
     events: broadcast::Sender<Event>,
+    /// set once a command went unanswered: the page is frozen, so later commands fail at once
+    stalled: std::sync::atomic::AtomicBool,
 }
 
 impl Cdp {
+    pub fn stalled(&self) -> bool {
+        self.stalled.load(Ordering::Relaxed)
+    }
+
     pub async fn connect(ws_url: &str) -> Result<Self> {
         let (ws, _) = connect_async(ws_url).await.context("ws connect")?;
         let (mut sink, mut stream) = ws.split();
@@ -92,7 +101,7 @@ impl Cdp {
             }
         });
 
-        Ok(Self { tx, next_id: AtomicU64::new(1), pending, events })
+        Ok(Self { tx, next_id: AtomicU64::new(1), pending, events, stalled: Default::default() })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
@@ -106,6 +115,9 @@ impl Cdp {
         params: Value,
         session: Option<&str>,
     ) -> Result<Box<RawValue>> {
+        if self.stalled() && method != "Browser.close" {
+            bail!("{method}: the browser stopped answering earlier (the page is frozen or blocked by a dialog)");
+        }
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let mut msg = json!({ "id": id, "method": method, "params": params });
         if let Some(s) = session {
@@ -116,10 +128,20 @@ impl Cdp {
         self.tx
             .send(Message::text(msg.to_string()))
             .map_err(|_| anyhow!("ws writer closed"))?;
-        match orx.await {
-            Ok(Ok(r)) => Ok(r),
-            Ok(Err(e)) => bail!("{method}: {e}"),
-            Err(_) => bail!("{method}: dropped"),
+        // A frozen page, a blocking dialog or a stuck renderer never answers: fail instead of
+        // leaving the caller waiting forever.
+        match tokio::time::timeout(SEND_TIMEOUT, orx).await {
+            Ok(Ok(Ok(r))) => Ok(r),
+            Ok(Ok(Err(e))) => bail!("{method}: {e}"),
+            Ok(Err(_)) => bail!("{method}: dropped"),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                self.stalled.store(true, Ordering::Relaxed);
+                bail!(
+                    "{method}: the browser did not answer within {} s (the page may be frozen or blocked by a dialog)",
+                    SEND_TIMEOUT.as_secs()
+                )
+            }
         }
     }
 }

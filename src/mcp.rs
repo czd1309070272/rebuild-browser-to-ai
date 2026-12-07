@@ -4,9 +4,10 @@ use crate::cdp::Mode;
 use crate::session::Session;
 use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+const CALL_CAP: std::time::Duration = std::time::Duration::from_secs(90); // longest a single tool call may take
 const DEFAULT_BUDGET: usize = 8_000; // chars per page
 const MAX_LINE: usize = 1_500;
 /// lines listed under "appeared after this action"
@@ -93,12 +94,27 @@ pub async fn serve() -> Result<()> {
                     }
                 }
                 let t = Instant::now();
-                let res = call(&mut session, &name, &args).await;
+                // no tool call may leave the AI waiting for ever, whatever the page does
+                let res = match tokio::time::timeout(CALL_CAP, call(&mut session, &name, &args)).await {
+                    Ok(r) => r,
+                    Err(_) => Err(anyhow!(
+                        "{name} did not finish within {} s and was abandoned (the page may be frozen, blocked by a dialog, or never finishing loading). Call read to see what is on screen, or open the page again.",
+                        CALL_CAP.as_secs()
+                    )),
+                };
                 let ms = t.elapsed().as_millis();
                 let (ok, mut text) = match &res {
                     Ok(t) => (true, t.clone()),
                     Err(e) => (false, e.to_string()),
                 };
+                // a frozen page cannot be revived: close that browser so the next call starts clean
+                // (logins live in the profile and survive)
+                if session.as_ref().is_some_and(|s| s.stalled()) {
+                    if let Some(s) = session.take() {
+                        let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
+                    }
+                    text.push_str("\n(The page stopped responding, so the browser was restarted. Open the page again.)");
+                }
                 call_info = Some((name.clone(), args.clone(), ok, ms));
                 if let Some(d) = &dash {
                     let mut d = d.lock().unwrap();

@@ -623,6 +623,11 @@ impl Session {
         self.browser.close().await;
     }
 
+    /// A browser command went unanswered: the page is frozen, this session is not usable.
+    pub fn stalled(&self) -> bool {
+        self.cdp().stalled()
+    }
+
     // ---------- navigation / reading ----------
 
     pub async fn goto(&mut self, url: &str) -> Result<()> {
