@@ -166,6 +166,8 @@ struct Ctx<'a> {
     view_y2: Vec<f64>,
     view_serial: Vec<usize>,
     line_serial: Vec<usize>,
+    /// serials of the lines merged into a table row, by the serial of the row's first line
+    row_extra: HashMap<usize, Vec<usize>>,
     hidden_in: HashMap<usize, u32>,
     next_serial: usize,
     cur_y2: f64,
@@ -257,6 +259,7 @@ impl<'a> Ctx<'a> {
             view_y2: Vec::new(),
             view_serial: Vec::new(),
             line_serial: Vec::new(),
+            row_extra: HashMap::new(),
             hidden_in: HashMap::new(),
             next_serial: 0,
             cur_y2: 0.0,
@@ -993,6 +996,7 @@ impl<'a> Ctx<'a> {
         let url = self.s(self.doc.document_url).to_string();
         let text = self.lines.join("\n");
         let challenge = self.detect_challenge(&title, &url, &text);
+        self.tabulate();
         self.fold_lists();
         let text = self.lines.join("\n");
         Reformed { title, url, text, lines: self.lines, line_y: self.line_y, view_lines: self.view_lines, view_y: self.view_y, view_fixed: self.view_fixed, view_y2: self.view_y2, view_serial: self.view_serial, hidden_in: self.hidden_in, regions: self.regions, challenge, has_password: self.has_password, elements: self.elements, node_count }
@@ -1675,7 +1679,159 @@ const FOLD_MIN_ITEMS: usize = 24; // siblings with the same signature before a p
 const FOLD_MAX_ITEM_CHARS: usize = 60; // average chars per item: "short"
 const FOLD_KEEP_ITEMS: usize = 3; // sample items left visible
 
+// ---------- repeated cards -> table rows ----------
+// A list of same-shaped cards (flights, products, search results) is emitted as one block of lines
+// per card. Here each card becomes ONE line, cells joined by " | ", so a price and the button that
+// books it sit on the same line. Nothing is dropped except cells that are identical in every row
+// (and carry no element), which are stated once above the rows. Structure only; no site rules.
+
+const CELL_SEP: &str = " | ";
+const ROW_MIN: usize = 3; // same-shaped siblings before they count as rows
+const ROW_MAX_LINES: usize = 12; // a card taller than this is content, not a row
+const ROW_MAX_CHARS: usize = 240;
+const CONST_CELL_MAX: usize = 40;
+
+/// Does the line hold an action control (not just a link)? Markers look like `[12 button: Book]`.
+fn has_action(line: &str) -> bool {
+    const KINDS: [&str; 8] = ["button", "click", "toggle", "input", "select", "combobox", "editable", "upload"];
+    let mut rest = line;
+    while let Some(p) = rest.find('[') {
+        let after = &rest[p + 1..];
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 && after.as_bytes().get(digits) == Some(&b' ') {
+            let w = &after[digits + 1..];
+            if KINDS.iter().any(|k| w.starts_with(k)) {
+                return true;
+            }
+        }
+        rest = after;
+    }
+    false
+}
+
 impl<'a> Ctx<'a> {
+    fn tabulate(&mut self) {
+        if self.lines.len() < ROW_MIN * 2 {
+            return;
+        }
+        let (sigs, count) = self.sig_counts();
+        let is_member = |i: usize| {
+            self.n.node_type[i] == 1 && count.get(&(self.n.parent_index[i], sigs[i])).copied().unwrap_or(0) >= ROW_MIN
+        };
+        // for each line: the group-member ancestors it sits under, innermost first
+        let chains: Vec<Vec<usize>> = self
+            .line_node
+            .iter()
+            .zip(&self.lines)
+            .map(|(&n, l)| {
+                let t = l.trim_start();
+                let mut v = Vec::new();
+                if t.starts_with("[+ ") || t.starts_with('#') || t.starts_with('↳') {
+                    return v;
+                }
+                let mut a = n as i64;
+                for _ in 0..16 {
+                    if a < 0 {
+                        break;
+                    }
+                    if is_member(a as usize) {
+                        v.push(a as usize);
+                    }
+                    a = self.n.parent_index[a as usize];
+                }
+                v
+            })
+            .collect();
+        // size of every candidate card
+        let mut stats: HashMap<usize, (usize, usize)> = HashMap::new();
+        for (c, l) in chains.iter().zip(&self.lines) {
+            let n = l.chars().count();
+            for &m in c {
+                let e = stats.entry(m).or_default();
+                e.0 += 1;
+                e.1 += n;
+            }
+        }
+        // each line belongs to the outermost card that is still small enough to be a row
+        let tags: Vec<Option<(usize, (i64, u64))>> = chains
+            .iter()
+            .map(|c| {
+                c.iter().rev().find_map(|&m| {
+                    let (lines, chars) = stats[&m];
+                    ((2..=ROW_MAX_LINES).contains(&lines) && chars <= ROW_MAX_CHARS)
+                        .then(|| (m, (self.n.parent_index[m], sigs[m])))
+                })
+            })
+            .collect();
+
+        let lines = std::mem::take(&mut self.lines);
+        let ys = std::mem::take(&mut self.line_y);
+        let nodes = std::mem::take(&mut self.line_node);
+        let sers = std::mem::take(&mut self.line_serial);
+        let mut i = 0;
+        while i < lines.len() {
+            let mut j = i;
+            let mut starts: Vec<usize> = Vec::new(); // first line of each card in the run
+            if let Some((_, key)) = tags[i] {
+                while j < lines.len() && tags[j].is_some_and(|(_, k)| k == key) {
+                    if j == i || tags[j].unwrap().0 != tags[j - 1].unwrap().0 {
+                        starts.push(j);
+                    }
+                    j += 1;
+                }
+            }
+            if starts.len() < ROW_MIN {
+                // not a run of rows: keep the first line, retry from the next
+                self.lines.push(lines[i].clone());
+                self.line_y.push(ys[i]);
+                self.line_node.push(nodes[i]);
+                self.line_serial.push(sers[i]);
+                i += 1;
+                continue;
+            }
+            let mut bounds = starts.clone();
+            bounds.push(j);
+            let mut rows: Vec<Vec<&str>> = (0..starts.len())
+                .map(|r| lines[bounds[r]..bounds[r + 1]].iter().map(|l| l.trim().strip_prefix("- ").unwrap_or(l.trim())).collect())
+                .collect();
+            // cells that are the same in every row and hold no element are said once
+            let mut same: Vec<String> = Vec::new();
+            let cols = rows[0].len();
+            if cols >= 3 && rows.iter().all(|r| r.len() == cols) {
+                let keep: Vec<bool> = (0..cols)
+                    .map(|c| {
+                        let v = rows[0][c];
+                        !(v.chars().count() <= CONST_CELL_MAX && !v.contains('[') && rows.iter().all(|r| r[c] == v))
+                    })
+                    .collect();
+                if keep.iter().any(|&k| k) && keep.iter().any(|&k| !k) {
+                    same = (0..cols).filter(|&c| !keep[c]).map(|c| rows[0][c].to_string()).collect();
+                    for r in rows.iter_mut() {
+                        *r = r.iter().enumerate().filter(|(c, _)| keep[*c]).map(|(_, v)| *v).collect();
+                    }
+                }
+            }
+            if !same.is_empty() {
+                self.lines.push(format!("[{} rows; same in every row: {}]", rows.len(), same.join(", ")));
+                self.line_y.push(ys[i]);
+                self.line_node.push(nodes[i]);
+                self.line_serial.push(usize::MAX);
+            }
+            for (r, cells) in rows.iter().enumerate() {
+                let (a, b) = (bounds[r], bounds[r + 1]);
+                self.lines.push(cells.join(CELL_SEP));
+                self.line_y.push(ys[a]);
+                self.line_node.push(nodes[a]);
+                self.line_serial.push(sers[a]);
+                let extra: Vec<usize> = sers[a + 1..b].iter().copied().filter(|&s| s != usize::MAX).collect();
+                if !extra.is_empty() && sers[a] != usize::MAX {
+                    self.row_extra.insert(sers[a], extra);
+                }
+            }
+            i = j;
+        }
+    }
+
     fn sig(&self, i: usize) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1751,7 +1907,9 @@ impl<'a> Ctx<'a> {
                 j += 1;
             }
             let short = chars <= FOLD_MAX_ITEM_CHARS * distinct.len();
-            if distinct.len() >= FOLD_MIN_ITEMS && short {
+            // rows that carry actions (a Book button next to its price) are never hidden
+            let actions = (i..j).any(|x| lines[x].as_ref().is_some_and(|l| l.contains(CELL_SEP) && has_action(l)));
+            if distinct.len() >= FOLD_MIN_ITEMS && short && !actions {
                 // keep the lines of the first few items as a sample
                 let keep_until = distinct[FOLD_KEEP_ITEMS];
                 let mut k = i;
@@ -1766,6 +1924,9 @@ impl<'a> Ctx<'a> {
                 let id = self.regions.len() as u32 + 1;
                 for &s in &sers[k..j] {
                     self.hidden_in.insert(s, id);
+                    for &e in self.row_extra.get(&s).into_iter().flatten() {
+                        self.hidden_in.insert(e, id);
+                    }
                 }
                 self.lines.push(format!(
                     "[+ list: {} more items ({} lines) - expand region {id}]",
