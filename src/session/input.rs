@@ -1,0 +1,462 @@
+//! Acting on elements: click, type, select, upload, fill (including custom dropdowns and pickers).
+
+use super::*;
+
+pub(super) fn picker_format(ty: &str) -> &'static str {
+    match ty {
+        "date" => "YYYY-MM-DD",
+        "time" => "HH:MM (24-hour)",
+        "datetime-local" => "YYYY-MM-DDTHH:MM",
+        "month" => "YYYY-MM",
+        "week" => "YYYY-Www",
+        "color" => "#rrggbb",
+        "range" => "a number within its range (and step)",
+        _ => "its own format",
+    }
+}
+
+/// Separators of a cascader path ("Zhejiang / Hangzhou / West Lake").
+pub(super) const PATH_SEPS: &[char] = &['/', '>', '›', '／'];
+
+impl Session {
+    pub(super) fn backend(&self, id: u32) -> Result<i64> {
+        self.elements
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.backend_node_id)
+            .ok_or_else(|| anyhow!("unknown element id {id}; call read to refresh ids"))
+    }
+
+    pub(super) async fn object_id(&self, backend: i64) -> Result<String> {
+        let r = self
+            .cdp()
+            .send("DOM.resolveNode", json!({"backendNodeId": backend}), self.s())
+            .await
+            .map_err(|_| anyhow!("element no longer exists; call read to refresh ids"))?;
+        let v: Value = serde_json::from_str(r.get())?;
+        v["object"]["objectId"]
+            .as_str()
+            .map(str::to_owned)
+            .context("no objectId")
+    }
+
+    pub(super) async fn call_on(&self, backend: i64, func: &str, args: Value) -> Result<Value> {
+        let oid = self.object_id(backend).await?;
+        let r = self
+            .cdp()
+            .send(
+                "Runtime.callFunctionOn",
+                json!({"objectId": oid, "functionDeclaration": func, "arguments": args,
+                       "returnByValue": true}),
+                self.s(),
+            )
+            .await?;
+        let v: Value = serde_json::from_str(r.get())?;
+        if let Some(ex) = v.get("exceptionDetails") {
+            bail!("script error: {}", ex["text"].as_str().unwrap_or("exception"));
+        }
+        Ok(v["result"]["value"].clone())
+    }
+
+    pub async fn click(&mut self, id: u32) -> Result<()> {
+        let bid = self.backend(id)?;
+        let mut ev = self.cdp().subscribe();
+        self.do_click(bid).await?;
+        self.after_action(&mut ev).await;
+        Ok(())
+    }
+
+    pub(super) async fn do_click(&self, bid: i64) -> Result<()> {
+        let _ = self
+            .cdp()
+            .send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": bid}), self.s())
+            .await;
+        let center = self.center(bid).await;
+        match center {
+            Some((x, y)) => {
+                for (ty, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+                    self.cdp()
+                        .send(
+                            "Input.dispatchMouseEvent",
+                            json!({"type": ty, "x": x, "y": y, "button": "left",
+                                   "buttons": buttons, "clickCount": 1}),
+                            self.s(),
+                        )
+                        .await?;
+                }
+            }
+            // no box (e.g. covered/zero-size): fall back to a synthetic click
+            None => {
+                self.call_on(bid, "function(){this.click()}", json!([])).await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn center(&self, bid: i64) -> Option<(f64, f64)> {
+        let r = self
+            .cdp()
+            .send("DOM.getBoxModel", json!({"backendNodeId": bid}), self.s())
+            .await
+            .ok()?;
+        let v: Value = serde_json::from_str(r.get()).ok()?;
+        let q: Vec<f64> = v["model"]["content"].as_array()?.iter().filter_map(|n| n.as_f64()).collect();
+        if q.len() < 8 {
+            return None;
+        }
+        let (w, h) = (q[2] - q[0], q[5] - q[1]);
+        if w <= 0.0 || h <= 0.0 {
+            return None;
+        }
+        Some(((q[0] + q[2] + q[4] + q[6]) / 4.0, (q[1] + q[3] + q[5] + q[7]) / 4.0))
+    }
+
+    pub async fn type_text(&mut self, id: u32, text: &str, submit: bool) -> Result<()> {
+        let bid = self.backend(id)?;
+        let mut ev = self.cdp().subscribe();
+        self.do_type(id, bid, text).await?;
+        if submit {
+            for ty in ["keyDown", "keyUp"] {
+                self.cdp()
+                    .send(
+                        "Input.dispatchKeyEvent",
+                        json!({"type": ty, "key": "Enter", "code": "Enter",
+                               "windowsVirtualKeyCode": 13, "text": "\r"}),
+                        self.s(),
+                    )
+                    .await?;
+            }
+        }
+        self.after_action(&mut ev).await;
+        Ok(())
+    }
+
+    /// Put text into a field: text inputs, textareas and rich editors get real text input (so
+    /// page scripts see typing); date / time / colour / range pickers get their value set the way
+    /// a picker would, since they take no typed text.
+    pub(super) async fn do_type(&self, id: u32, bid: i64, text: &str) -> Result<()> {
+        let how = self.call_on(bid, PREPARE_JS, json!([])).await?;
+        match how.as_str().unwrap_or("text") {
+            "file" => bail!("element {id} is a file input: use upload with a file path"),
+            "disabled" => bail!("element {id} is disabled"),
+            "readonly" => bail!("element {id} is read-only"),
+            "pick" => bail!("element {id} is a dropdown that takes no typing: click it, then click the option"),
+            "notext" => bail!(
+                "element {id} is not a text field, nothing was typed (ids change after each action: use the ids from the latest page)"
+            ),
+            "picker" => {
+                let got = self.call_on(bid, SET_VALUE_JS, json!([{"value": text}])).await?;
+                if !got.as_str().is_some_and(|g| g.eq_ignore_ascii_case(text)) {
+                    let fmt = self
+                        .call_on(bid, "function(){return this.type}", json!([]))
+                        .await
+                        .ok()
+                        .and_then(|t| t.as_str().map(picker_format))
+                        .unwrap_or("its own format");
+                    bail!("element {id} rejected {text:?}; it takes {fmt}");
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+        self.cdp()
+            .send("DOM.focus", json!({"backendNodeId": bid}), self.s())
+            .await
+            .map_err(|e| anyhow!("cannot focus element {id}: {e}"))?;
+        // select existing content (inputs, textareas, editable regions) so the text replaces it
+        self.call_on(bid, SELECT_ALL_JS, json!([])).await?;
+        if text.is_empty() {
+            for ty in ["keyDown", "keyUp"] {
+                self.cdp()
+                    .send(
+                        "Input.dispatchKeyEvent",
+                        json!({"type": ty, "key": "Delete", "code": "Delete", "windowsVirtualKeyCode": 46}),
+                        self.s(),
+                    )
+                    .await?;
+            }
+        } else {
+            self.cdp().send("Input.insertText", json!({"text": text}), self.s()).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn select(&mut self, id: u32, value: &str) -> Result<()> {
+        let bid = self.backend(id)?;
+        let mut ev = self.cdp().subscribe();
+        self.do_select(id, bid, value).await?;
+        self.after_action(&mut ev).await;
+        Ok(())
+    }
+
+    pub(super) async fn do_select(&self, id: u32, bid: i64, value: &str) -> Result<()> {
+        // a multiple select takes several values separated by "|"
+        let ok = self
+            .call_on(
+                bid,
+                "function(v){const opts=[...(this.options||[])];if(!this.options)return 'nosel';\
+                 const want=this.multiple?v.split('|').map(s=>s.trim()):[v.trim()];\
+                 const hit=w=>opts.find(o=>o.text.trim()===w||o.value===w)||opts.find(o=>o.text.trim().toLowerCase()===w.toLowerCase());\
+                 const found=want.map(hit);if(found.some(o=>!o))return 'missing';\
+                 if(this.multiple){opts.forEach(o=>o.selected=found.includes(o))}else{this.value=found[0].value}\
+                 this.dispatchEvent(new Event('input',{bubbles:true}));\
+                 this.dispatchEvent(new Event('change',{bubbles:true}));return 'ok'}",
+                json!([{"value": value}]),
+            )
+            .await?;
+        match ok.as_str() {
+            Some("ok") => Ok(()),
+            Some("nosel") => bail!("element {id} is not a select; for a custom dropdown click it, then click the option"),
+            _ => bail!("no option matching {value:?} in element {id}"),
+        }
+    }
+
+    /// Choose files for a file input (paths on this computer).
+    pub async fn upload(&mut self, id: u32, paths: &[String]) -> Result<()> {
+        let bid = self.backend(id)?;
+        let mut ev = self.cdp().subscribe();
+        self.do_upload(id, bid, paths).await?;
+        self.after_action(&mut ev).await;
+        Ok(())
+    }
+
+    /// Give files to an upload control: a file input (directly, or the one inside an upload area)
+    /// gets them set; an area that only takes dropped files gets them dropped on it, the way a
+    /// user drags them in.
+    pub(super) async fn do_upload(&self, id: u32, bid: i64, paths: &[String]) -> Result<()> {
+        let mut abs = Vec::new();
+        for p in paths {
+            let pb = std::path::Path::new(p);
+            if !pb.is_file() {
+                bail!("no such file: {p}");
+            }
+            let full = std::fs::canonicalize(pb)?.to_string_lossy().to_string();
+            abs.push(full.strip_prefix(r"\\?\").unwrap_or(&full).to_string());
+        }
+        let oid = self.object_id(bid).await?;
+        let r = self
+            .cdp()
+            .send(
+                "Runtime.callFunctionOn",
+                json!({"objectId": oid, "functionDeclaration": FILE_INPUT_JS, "returnByValue": false}),
+                self.s(),
+            )
+            .await?;
+        let v: Value = serde_json::from_str(r.get())?;
+        if let Some(input) = v["result"]["objectId"].as_str() {
+            self.cdp()
+                .send("DOM.setFileInputFiles", json!({"files": abs, "objectId": input}), self.s())
+                .await?;
+            return Ok(());
+        }
+        // no file input: drop the files on the element
+        let _ = self.cdp().send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": bid}), self.s()).await;
+        let Some((x, y)) = self.center(bid).await else {
+            bail!("element {id} is not an upload control (no file input, and nothing visible to drop files on)");
+        };
+        let data = json!({"items": [], "files": abs, "dragOperationsMask": 1});
+        for ty in ["dragEnter", "dragOver", "drop"] {
+            self.cdp()
+                .send("Input.dispatchDragEvent", json!({"type": ty, "x": x, "y": y, "data": data}), self.s())
+                .await
+                .map_err(|e| anyhow!("dropping files on element {id} failed: {e}"))?;
+        }
+        Ok(())
+    }
+
+    /// Set a checkbox / radio / switch on or off (clicks only if it is not already there).
+    pub(super) async fn do_toggle(&self, bid: i64, on: bool) -> Result<()> {
+        let state = self
+            .call_on(
+                bid,
+                "function(){const c=this.control||(this.tagName==='INPUT'?this:null)||\
+                 (this.getAttribute('aria-checked')===null?this.querySelector('input[type=checkbox],input[type=radio]'):null);\
+                 if(c&&(c.type==='checkbox'||c.type==='radio'))return c.checked;\
+                 return this.getAttribute('aria-checked')==='true'}",
+                json!([]),
+            )
+            .await?;
+        if state.as_bool() != Some(on) {
+            self.do_click(bid).await?;
+        }
+        Ok(())
+    }
+
+    /// Fill several fields in one go. Each value goes the way its control takes it (typed text,
+    /// a select option, on/off for a toggle, a file path for a file input). Nothing is submitted.
+    /// Returns the fields that failed, with the reason.
+    pub async fn fill(&mut self, fields: &[(u32, Value)]) -> Result<Vec<String>> {
+        let mut ev = self.cdp().subscribe();
+        let mut errors = Vec::new();
+        for (id, v) in fields {
+            if let Err(e) = self.fill_one(*id, v).await {
+                errors.push(format!("{id}: {e}"));
+            }
+        }
+        self.after_action(&mut ev).await;
+        Ok(errors)
+    }
+
+    /// Choose from a custom dropdown the way a user does. `v` is one option, an array of options
+    /// (multi-select: each is picked), or a path "A / B / C" (cascader: one level after another).
+    /// Options are looked for where they pop up; if the wanted one is not offered and the field
+    /// takes typing (searchable dropdown, autocomplete), its text is typed to filter the list.
+    pub(super) async fn do_pick(&self, id: u32, bid: i64, v: &Value) -> Result<()> {
+        let values: Vec<String> = match v {
+            Value::Array(a) => a.iter().map(|x| x.as_str().map(str::to_owned).unwrap_or_else(|| x.to_string())).collect(),
+            Value::String(s) => vec![s.clone()],
+            other => vec![other.to_string()],
+        };
+        // what is on screen now is page content (another demo, an always-open panel), not this
+        // field's choices; only what it brings up, or the list it says it controls, counts
+        let disabled = self
+            .call_on(
+                bid,
+                "function(){const off=e=>!!e&&(e.disabled===true||e.getAttribute('aria-disabled')==='true');\
+const c=this.matches('[role=combobox]')?this:this.querySelector('[role=combobox]');return off(this)||off(c)}",
+                json!([]),
+            )
+            .await?;
+        if disabled == Value::Bool(true) {
+            bail!("element {id} is disabled");
+        }
+        self.call_on(bid, "function(){window.__aibSeen=undefined}", json!([])).await?;
+        self.call_on(bid, SEEN_JS, json!([])).await?;
+        let r = self.pick_values(id, bid, &values).await;
+        let _ = self.call_on(bid, "function(){window.__aibSeen=undefined}", json!([])).await;
+        r
+    }
+
+    pub(super) async fn pick_values(&self, id: u32, bid: i64, values: &[String]) -> Result<()> {
+        for value in values {
+            let path: Vec<&str> = value.split(PATH_SEPS).map(str::trim).filter(|s| !s.is_empty()).collect();
+            if path.len() > 1 {
+                // a cascader: open once, then each level's option appears after the previous click
+                let mut ok = true;
+                for (k, part) in path.iter().enumerate() {
+                    if let Err(e) = self.pick_value(id, bid, part, k == 0).await {
+                        if k == 0 {
+                            ok = false; // maybe the whole text is a single option after all
+                            break;
+                        }
+                        return Err(e);
+                    }
+                }
+                if ok {
+                    continue;
+                }
+            }
+            self.pick_value(id, bid, value, true).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn pick_value(&self, id: u32, bid: i64, value: &str, may_open: bool) -> Result<()> {
+        let mut at = self.find_option(bid, value, if may_open { Duration::ZERO } else { Duration::from_millis(1500) }).await;
+        let mut typeable = false;
+        if at.is_none() && may_open {
+            // already open (multi-select after a pick) or closed: only click to open when nothing matches
+            self.do_click(bid).await?;
+            settle(self.cdp(), self.s()).await;
+            // a searchable field filters by typing: no point waiting long for an unfiltered list
+            typeable = self.call_on(bid, TYPE_TARGET_JS, json!([{"value": false}])).await? == Value::Bool(true);
+            let wait = if typeable { 300 } else { 1200 };
+            at = self.find_option(bid, value, Duration::from_millis(wait)).await;
+        }
+        if at.is_none() && may_open && typeable {
+            if self.call_on(bid, TYPE_TARGET_JS, json!([{"value": true}])).await? == Value::Bool(true) {
+                self.cdp().send("Input.insertText", json!({"text": value}), self.s()).await?;
+                settle(self.cdp(), self.s()).await;
+                at = self.find_option(bid, value, Duration::from_millis(2500)).await;
+            }
+        }
+        let Some((x, y)) = at else {
+            for ty in ["keyDown", "keyUp"] {
+                let _ = self
+                    .cdp()
+                    .send("Input.dispatchKeyEvent", json!({"type": ty, "key": "Escape", "code": "Escape", "windowsVirtualKeyCode": 27}), self.s())
+                    .await;
+            }
+            bail!("element {id}: no option {value:?} was offered");
+        };
+        for (ty, buttons) in [("mouseMoved", 0), ("mousePressed", 1), ("mouseReleased", 0)] {
+            self.cdp()
+                .send(
+                    "Input.dispatchMouseEvent",
+                    json!({"type": ty, "x": x, "y": y, "button": "left", "buttons": buttons, "clickCount": 1}),
+                    self.s(),
+                )
+                .await?;
+        }
+        settle(self.cdp(), self.s()).await;
+        Ok(())
+    }
+
+    /// Where a matching option is on screen, polling up to `wait` for it to show up.
+    pub(super) async fn find_option(&self, bid: i64, value: &str, wait: Duration) -> Option<(f64, f64)> {
+        let end = Instant::now() + wait;
+        loop {
+            let at = self.call_on(bid, PICK_JS, json!([{"value": value}])).await.ok()?;
+            if let (Some(x), Some(y)) = (at["x"].as_f64(), at["y"].as_f64()) {
+                return Some((x, y));
+            }
+            if Instant::now() >= end {
+                return None;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+    }
+
+    pub(super) async fn fill_one(&self, id: u32, v: &Value) -> Result<()> {
+        let bid = self.backend(id)?;
+        let kind = self.elements.iter().find(|e| e.id == id).map(|e| e.kind).unwrap_or("");
+        let text = match v {
+            Value::String(s) => s.clone(),
+            Value::Null => String::new(),
+            other => other.to_string(),
+        };
+        match kind {
+            "select" => self.do_select(id, bid, &text).await,
+            "combobox" => self.do_pick(id, bid, v).await,
+            "upload" | "dropzone" => {
+                let paths: Vec<String> = match v {
+                    Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
+                    _ => vec![text.clone()],
+                };
+                self.do_upload(id, bid, &paths).await
+            }
+            "toggle" => {
+                let on = match v {
+                    Value::Bool(b) => *b,
+                    _ => matches!(text.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1" | "checked" | "x"),
+                };
+                self.do_toggle(bid, on).await
+            }
+            "link" | "button" | "click" | "option" => {
+                bail!("element {id} is a {kind}, not a field: use click")
+            }
+            _ => {
+                let is_file = self.call_on(bid, "function(){return this.type==='file'}", json!([])).await?;
+                // a read-only text box that opens a picker (cascader, date panel of a UI kit)
+                let picker = self.call_on(
+                    bid,
+                    "function(){return this.tagName==='INPUT'&&this.readOnly&&!this.disabled&&/^(text|search|)$/.test(this.getAttribute('type')||'')}",
+                    json!([]),
+                )
+                .await?;
+                if picker == Value::Bool(true) {
+                    self.do_pick(id, bid, v).await
+                } else if is_file == Value::Bool(true) {
+                    let paths: Vec<String> = match v {
+                        Value::Array(a) => a.iter().filter_map(|x| x.as_str().map(str::to_owned)).collect(),
+                        _ => vec![text.clone()],
+                    };
+                    self.do_upload(id, bid, &paths).await
+                } else {
+                    self.do_type(id, bid, &text).await
+                }
+            }
+        }
+    }
+
+}

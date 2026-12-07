@@ -1,0 +1,160 @@
+//! A persistent browsing session: one tab, element-id table, and actions on it.
+
+use crate::cdp::{Browser, Cdp, Event, Mode, Profile, OFFSCREEN, WINDOW};
+use crate::reform::{self, Element, Reformed};
+use anyhow::{Context, Result, anyhow, bail};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+use std::time::{Duration, Instant};
+use tokio::{sync::broadcast::Receiver, time::timeout};
+
+mod input;
+mod js;
+mod launch;
+mod nav;
+mod site;
+mod tabs;
+mod wait;
+
+pub use site::{site_host, site_port};
+use js::*;
+use wait::*;
+
+const BLOCKED: &[&str] = &[
+    "*.woff", "*.woff2", "*.ttf", "*.otf", "*.mp4", "*.webm", "*.mp3",
+    "*google-analytics.com*", "*googletagmanager.com*", "*doubleclick.net*",
+    "*googlesyndication.com*", "*facebook.net*", "*hotjar.com*", "*clarity.ms*",
+];
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct Timings {
+    pub snapshot: Duration,
+    pub reform: Duration,
+}
+
+struct Tab {
+    target_id: String,
+    sid: String,
+}
+
+pub struct Session {
+    pub browser: Browser,
+    /// session id of the active tab (always `tabs[cur].sid`)
+    sid: String,
+    tabs: Vec<Tab>,
+    cur: usize,
+    /// every page target we have seen, so new ones (target=_blank, window.open) stand out
+    known: HashSet<String>,
+    elements: Vec<Element>,
+    /// latest reformed page (the MCP layer paginates / expands regions from this)
+    pub last: Option<Reformed>,
+    mode: Mode,
+    /// set when aib switched tabs on its own (a link opened a new tab, the tab closed); shown once
+    pub tab_note: Option<String>,
+    /// lines (ids stripped) shown by the previous scroll, so the next scroll only shows new ones
+    pub last_view: std::collections::HashSet<String>,
+    /// top of the previous scroll's viewport (content can lazy-load into an area already passed)
+    pub last_view_top: Option<f64>,
+}
+
+/// Per-tab setup: domains, DOM-quiet tracker, and (headless only) speed-ups.
+async fn init_tab(cdp: &Cdp, sid: &str, mode: Mode) -> Result<()> {
+    let s = Some(sid);
+    let (r1, r2, r3, r4) = tokio::join!(
+        cdp.send("Page.enable", json!({}), s),
+        cdp.send("Network.enable", json!({}), s),
+        cdp.send("DOM.enable", json!({}), s),
+        cdp.send(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({"source": QUIET_JS, "runImmediately": true}),
+            s
+        ),
+    );
+    r1?;
+    r2?;
+    r3?;
+    r4?;
+    if mode == Mode::Headless {
+        // speed-ups for the AI view only; a visible window (human steps) loads everything
+        let _ = tokio::join!(
+            cdp.send(
+                "Emulation.setDeviceMetricsOverride",
+                json!({"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": false}),
+                s
+            ),
+            cdp.send("Network.setBlockedURLs", json!({"urls": BLOCKED}), s),
+        );
+    }
+    Ok(())
+}
+
+async fn attach(cdp: &Cdp, target_id: &str) -> Result<String> {
+    let a = cdp
+        .send("Target.attachToTarget", json!({"targetId": target_id, "flatten": true}), None)
+        .await?;
+    field(a.get(), "sessionId")
+}
+
+impl Session {
+    pub async fn start(mode: Mode, profile: Option<Profile>) -> Result<Self> {
+        let browser = Browser::launch(mode, profile).await?;
+        let cdp = &browser.cdp;
+        let t = cdp.send("Target.createTarget", json!({"url": "about:blank"}), None).await?;
+        let target_id = field(t.get(), "targetId")?;
+        let sid = attach(cdp, &target_id).await?;
+        init_tab(cdp, &sid, mode).await?;
+
+        let mut known = HashSet::new();
+        if let Ok(r) = cdp.send("Target.getTargets", json!({}), None).await {
+            if let Ok(v) = serde_json::from_str::<Value>(r.get()) {
+                for t in v["targetInfos"].as_array().into_iter().flatten() {
+                    if let Some(id) = t["targetId"].as_str() {
+                        known.insert(id.to_string());
+                    }
+                }
+            }
+        }
+        known.insert(target_id.clone());
+        let tabs = vec![Tab { target_id, sid: sid.clone() }];
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None })
+    }
+
+    // ---------- tabs ----------
+
+    async fn eval(&self, expr: &str) -> Result<Value> {
+        let r = self
+            .cdp()
+            .send("Runtime.evaluate", json!({"expression": expr, "returnByValue": true}), self.s())
+            .await?;
+        let v: Value = serde_json::from_str(r.get())?;
+        Ok(v["result"]["value"].clone())
+    }
+
+    pub fn cdp(&self) -> &Cdp {
+        &self.browser.cdp
+    }
+
+    fn s(&self) -> Option<&str> {
+        Some(self.sid.as_str())
+    }
+
+    pub async fn close(self) {
+        self.browser.close().await;
+    }
+
+    /// A browser command went unanswered: the page is frozen, this session is not usable.
+    pub fn stalled(&self) -> bool {
+        self.cdp().stalled()
+    }
+
+    // ---------- navigation / reading ----------
+
+}
+
+fn field(raw: &str, key: &str) -> Result<String> {
+    let v: Value = serde_json::from_str(raw)?;
+    v.get(key)
+        .and_then(|x| x.as_str())
+        .map(str::to_owned)
+        .with_context(|| format!("missing {key}"))
+}

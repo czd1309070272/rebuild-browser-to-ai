@@ -1,0 +1,42 @@
+//! The tool list the server advertises (names, descriptions, input schemas).
+
+use super::*;
+
+pub(super) fn tools() -> Value {
+    let id = json!({"type": "integer", "description": "element id from the latest page text"});
+    let budget = json!({"type": "integer", "description": "max characters (not bytes) per page of output (default 8000)"});
+    json!([
+        {"name": "open", "description": "Open a URL in the AI browser. Returns page 1 of the page as compact text; interactive elements carry numeric ids like [3 ...] used by click/type/select. Big landmarks (nav/aside/footer) are collapsed to one line: use expand. Long pages are paginated: use read with page.",
+         "inputSchema": {"type": "object", "properties": {"url": {"type": "string"}, "budget": budget}, "required": ["url"]}},
+        {"name": "read", "description": "Read a page of the current document, or one section from outline (refreshes element ids; ids stay valid across pages).",
+         "inputSchema": {"type": "object", "properties": {"page": {"type": "integer", "description": "1-based page number (default 1)"}, "section": {"type": "integer", "description": "section number from outline"}, "budget": budget}}},
+        {"name": "find", "description": "Search the current page (including collapsed regions) for text and return only the matching lines with their section. Much cheaper than reading a long page to look for something. Content that loads lazily (comments, infinite lists) only exists after it has been scrolled into view.",
+         "inputSchema": {"type": "object", "properties": {"query": {"type": "string"}, "budget": budget}, "required": ["query"]}},
+        {"name": "screenshot", "description": "Image of what is on screen now. Use when the text view seems to miss something (graphics, canvas, iframes, odd layouts) or to check a visual state.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "outline", "description": "List the headings of the current page with their sizes, numbered; then read section=N reads just that part. Use it on long pages.",
+         "inputSchema": {"type": "object", "properties": {"budget": budget}}},
+        {"name": "expand", "description": "Show a collapsed region (the 'expand region N' placeholders) from the current page.",
+         "inputSchema": {"type": "object", "properties": {"region": {"type": "integer"}, "page": {"type": "integer"}, "budget": budget}, "required": ["region"]}},
+        {"name": "handoff", "description": "Hand the current page to the USER in a visible browser window, for anything only a human should do: logging in (QR scan, password, SMS code), 2FA, captcha / human verification, payment confirmation. Never enter credentials or solve verifications yourself. Verification pages open a window automatically; for logins call this yourself. Afterwards tell the user what to do, wait until they say they are done, then call read. Logins persist in the profile between runs.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "resume", "description": "Call after the user says their step (login / verification) is done: closes the visible window and returns to the fast headless browser on the page the user ended on, keeping the login. Returns that page.",
+         "inputSchema": {"type": "object", "properties": {"budget": budget}}},
+        {"name": "scroll", "description": "Scroll the page like a user (real wheel events), so lazy-loaded content such as comments, infinite lists and images appears. Returns only what is now on screen; fixed/sticky headers and sidebars are left out.",
+         "inputSchema": {"type": "object", "properties": {"direction": {"type": "string", "enum": ["down", "up", "top", "bottom"], "description": "default down"}, "amount": {"type": "number", "description": "screens to scroll for down/up (default 1; fractions like 0.5 allowed)"}, "budget": budget}}},
+        {"name": "tab", "description": "Tabs. Links that open in a new tab (target=_blank, window.open) are followed automatically; use this to list tabs, switch to one, or close one. Returns the list, or the page of the tab you switched to.",
+         "inputSchema": {"type": "object", "properties": {"action": {"type": "string", "enum": ["list", "switch", "close"]}, "index": {"type": "integer", "description": "1-based tab number from list"}, "budget": budget}, "required": ["action"]}},
+        {"name": "click", "description": "Click an element by id. Returns page 1 of the updated page.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "budget": budget}, "required": ["id"]}},
+        {"name": "type", "description": "Replace the value of a field by id (input, textarea, editable/rich-text area; date/time/colour/range inputs take their own format, e.g. date YYYY-MM-DD); optionally press Enter. Returns page 1 of the updated page.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "text": {"type": "string"}, "submit": {"type": "boolean"}, "budget": budget}, "required": ["id", "text"]}},
+        {"name": "select", "description": "Choose an option (by visible text or value) in a select element; for a multiple select separate values with |. Custom dropdowns ([n combobox], read-only picker inputs) are not selects: use fill, which opens them, types to filter and clicks the option. Returns page 1 of the updated page.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "value": {"type": "string"}, "budget": budget}, "required": ["id", "value"]}},
+        {"name": "fill", "description": "Fill several form fields in one call, without submitting. Each value goes the way its field takes it: text for inputs/textareas/editable areas, option text or value for selects and custom dropdowns (combobox or read-only picker input: opened, filtered by typing if it is searchable, and the matching option clicked; an array picks several in a multi-select; \"A / B / C\" walks a cascader level by level), true/false for checkboxes, radios and switches, a file path (or array of paths) for file inputs and upload/drop areas. Fields that fail are listed with the reason; the rest are still filled. Review the returned page, then click the submit button yourself. Fill in personal data only when the user gave it for this form.",
+         "inputSchema": {"type": "object", "properties": {"fields": {"type": "array", "items": {"type": "object", "properties": {"id": id, "value": {}}, "required": ["id", "value"]}}, "budget": budget}, "required": ["fields"]}},
+        {"name": "clear_site", "description": "Forget one site in this browser: delete its cookies (the site and its subdomains, which signs the user out there) and the data it stored (local storage, IndexedDB, caches). Only when the user asked for it, or with their agreement after you explained why (e.g. a site keeps showing a broken or stale state). One site per call; there is no 'clear everything' here.",
+         "inputSchema": {"type": "object", "properties": {"site": {"type": "string", "description": "host, e.g. example.com"}, "reason": {"type": "string", "description": "why, in a few words (shown back)"}}, "required": ["site", "reason"]}},
+        {"name": "upload", "description": "Give files (paths on this computer) to a file input, an upload area ([n upload]) or a drop area ([n dropzone]: the files are dropped on it). Only upload files the user asked you to upload.",
+         "inputSchema": {"type": "object", "properties": {"id": id, "paths": {"type": "array", "items": {"type": "string"}}, "budget": budget}, "required": ["id", "paths"]}}
+    ])
+}
