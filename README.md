@@ -186,7 +186,29 @@ aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏
 - **自动退出。** 超过 `AIB_DAEMON_IDLE` 秒（默认 1800）没有命令，后台进程会关掉浏览器并退出；`aib stop` 随时关闭。
 - **环境变量只在拉起时生效。** `AIB_VISION`、`AIB_HEADED` 等由第一条命令的环境决定；要改就 `aib stop` 后重来。
 - **配置目录是独占的。** MCP 服务、`aib login`、命令行后台进程谁先占用，其余的会改用临时目录（回复里会说明）。要登录时先 `aib stop`。
-- **没有开发工具。** `console`、`network`、`check`、`evaluate` 等开发模式的工具暂不提供给命令行。
+
+### 开发模式命令
+
+后台进程用 `AIB_DEV=1` 拉起时（`AIB_DEV=1 aib open <url>`），开发工具也作为命令提供，回复与 MCP 相同。没开开发模式就用它们，会告诉你怎么开（要 `aib stop` 后重新拉起）。
+
+```
+aib console [--level error|warn|…] [--contains 文字] [--new] [--limit N]
+aib network [<n>] [--status failed|4xx|…] [--contains 文字] [--method M] [--type T] [--new] [--limit N]
+aib check [目标] [--shows 文字] [--exact] [--value V] [--checked|--visible|--enabled|--focused|--valid true|false]
+          [--url 片段] [--title 片段] [--has-text 文字] [--no-text 文字]
+aib wait-for [目标] [--until visible|…] [--has-text …] [--no-text …] [--url …] [--title …] [--network-idle] [--quiet-ms N] [--timeout MS]
+aib steps '<JSON 数组>'          一批操作一次提交；写 - 则从标准输入读。元素写成 {"target":{"css":"#ok"}}
+aib evaluate <表达式>            在页面里求值；写 - 则从标准输入读
+aib emulate [--viewport mobile|tablet|desktop] [--color-scheme …] [--network …] [--geolocation 纬度,经度|off] [--reset] …
+aib storage [--kind …] [--contains …] [--reveal]
+aib perf | aib a11y
+aib inspect [目标]               为什么点不到 / 点到了什么
+aib visual-diff <名字> [--save] [--full-page] [--threshold N] [--max-diff-percent N]    （还需要 AIB_VISION=1）
+aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [--clear]
+```
+
+- **按"是什么"点名元素。** `click`、`type`、`select`、`upload`、`inspect`、`check`、`wait-for` 可以不写编号，改用 `--testid`、`--css`、`--text`、`--role`、`--kind`、`--nth`、`--within`（只在开发模式下可用）。
+- **相对路径按你输入命令的目录算。** `export-test --save-to` 和 `visual-diff` 的基线目录都是这样，不是后台进程启动时的目录。
 
 ## 配置
 
@@ -213,7 +235,7 @@ aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏
 ```
 src/
   main.rs        入口和命令行
-  cli.rs         页面命令（aib open / click ...）和保持浏览器的后台进程
+  cli/           页面命令（aib open / click ...）和保持浏览器的后台进程；args.rs 把命令行参数变成工具调用
   cdp/           DevTools 协议：client（收发、超时）、browser（启动与模式）、profile（配置目录）
   session/       一个持久会话：标签页、导航、输入、等待页面稳定、截图
   reform/        页面重构：快照 → 树 → 文本行；控件识别、折叠、表格、广告、验证页检测、视觉标记

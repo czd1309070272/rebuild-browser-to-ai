@@ -6,55 +6,23 @@
 //! 127.0.0.1 only (a random port and token kept in a file of the user's own profile folder), and
 //! exits after `AIB_DAEMON_IDLE` seconds without a command (default 1800), closing its browser.
 //! `--session NAME` (or `AIB_SESSION`) picks another session with its own browser and tabs.
+//! Development mode (`AIB_DEV=1`) is decided when the background process starts, as for the MCP server.
+
+mod args;
 
 use crate::mcp::Runner;
 use anyhow::{Result, anyhow, bail};
+use args::{DEV_TOOLS, HELP, TOOLS, build, is_dev_command, parse, uses_target};
+pub use args::is_command;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-const COMMANDS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click-at", "type", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot", "status", "stop", "daemon", "help",
-];
-/// What a command line may ask the daemon for (the development tools are not part of the CLI).
-const TOOLS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click_at", "type", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot",
-];
 const IDLE_DEFAULT_S: u64 = 1800;
 const REPLY_WAIT: Duration = Duration::from_secs(130); // a tool call is capped at 90 s on the daemon side
-
-pub fn is_command(a: &str) -> bool {
-    COMMANDS.contains(&a)
-}
-
-const HELP: &str = "aib: an AI-only browser. Commands (each prints the page as text; ids like [12 ...] are used by click/type/select):
-
-  aib open <url>                  open a page
-  aib read [--page N] [--section N]
-  aib find <text>                 only the lines of the page that contain it
-  aib outline                     the page's headings, numbered
-  aib expand <region>             show a collapsed region
-  aib click <id>
-  aib type <id> <text> [--submit] replace a field's value (`-` as text reads stdin)
-  aib select <id> <option>
-  aib fill <id>=<text> ...        several fields at once; <id>:=<json> for true/false/lists (5:=true)
-  aib upload <id> <file> ...
-  aib scroll [down|up|top|bottom] [screens]
-  aib tab list | switch <n> | close <n>
-  aib handoff | resume            give the page to the user (login, verification), take it back
-  aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
-  aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
-  aib status | aib stop [--all]   running sessions; close a session's browser
-
-Options: --session NAME (or AIB_SESSION; each session has its own browser), --budget N (characters per page of output).
-The browser stays open between commands and closes after 30 minutes without one (AIB_DAEMON_IDLE=<seconds>).
-Also: aib <url> [--json] (one-shot), aib mcp (MCP server), aib login [url], aib clear [site] [--yes].
-";
+const STEPS_WAIT: Duration = Duration::from_secs(200); // a batch of steps at 195 s
 
 fn state_dir() -> PathBuf {
     let root = std::env::var("LOCALAPPDATA")
@@ -92,213 +60,15 @@ fn token() -> String {
         .collect()
 }
 
-// ---- command line -> tool call ----
-
-#[derive(Default, Debug)]
-struct Parsed {
-    pos: Vec<String>,
-    val: HashMap<String, String>,
-    on: HashSet<String>,
-}
-
-fn parse(args: &[String]) -> Result<Parsed> {
-    let mut p = Parsed::default();
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        // "-" is stdin and "-3" a number: both are values, not options
-        let option = a.starts_with("--") && a.len() > 2;
-        if !option {
-            p.pos.push(a.clone());
-            continue;
-        }
-        let key = a.trim_start_matches('-').to_string();
-        match key.as_str() {
-            "session" | "budget" | "page" | "section" | "id" => {
-                let v = it.next().ok_or_else(|| anyhow!("--{key} needs a value"))?;
-                p.val.insert(key, v.clone());
-            }
-            "submit" | "grid" | "no-marks" | "all" | "yes" => {
-                p.on.insert(key);
-            }
-            _ => bail!("unknown option --{key} (aib help lists the commands and options)"),
-        }
-    }
-    Ok(p)
-}
-
-fn number(p: &Parsed, at: usize, what: &str, usage: &str) -> Result<u64> {
-    let s = p.pos.get(at).ok_or_else(|| anyhow!("missing {what}. usage: {usage}"))?;
-    s.parse().map_err(|_| anyhow!("{what} must be a number, got {s:?}. usage: {usage}"))
-}
-
-fn flag_number(p: &Parsed, k: &str) -> Result<Option<u64>> {
-    p.val.get(k).map(|v| v.parse().map_err(|_| anyhow!("--{k} must be a number, got {v:?}"))).transpose()
-}
-
-/// `5=hello` is the text "hello"; `5:=true` or `5:=["a","b"]` is that JSON.
-fn field(s: &str) -> Result<Value> {
-    let (id, value) = match s.find(":=") {
-        Some(i) if s.find('=') == Some(i + 1) => {
-            let raw = &s[i + 2..];
-            (&s[..i], serde_json::from_str(raw).map_err(|e| anyhow!("{s:?}: the part after := is not JSON ({e})"))?)
-        }
-        _ => {
-            let (id, v) = s.split_once('=').ok_or_else(|| anyhow!("{s:?}: write <id>=<text> or <id>:=<json>"))?;
-            (id, Value::String(v.to_string()))
-        }
-    };
-    let id: u64 = id.trim().parse().map_err(|_| anyhow!("{s:?}: the id before = must be a number"))?;
-    Ok(json!({"id": id, "value": value}))
-}
-
-/// The tool and arguments a command stands for.
-fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
-    let mut args = json!({});
-    let tool = match cmd {
-        "open" => {
-            let url = p.pos.first().ok_or_else(|| anyhow!("missing url. usage: aib open <url>"))?;
-            args["url"] = json!(url);
-            "open"
-        }
-        "read" => {
-            if let Some(n) = flag_number(p, "page")? {
-                args["page"] = json!(n);
-            }
-            if let Some(n) = flag_number(p, "section")? {
-                args["section"] = json!(n);
-            }
-            "read"
-        }
-        "find" => {
-            if p.pos.is_empty() {
-                bail!("missing text. usage: aib find <text>");
-            }
-            args["query"] = json!(p.pos.join(" "));
-            "find"
-        }
-        "outline" | "handoff" | "resume" => match cmd {
-            "outline" => "outline",
-            "handoff" => "handoff",
-            _ => "resume",
-        },
-        "expand" => {
-            args["region"] = json!(number(p, 0, "region", "aib expand <region>")?);
-            if let Some(n) = flag_number(p, "page")? {
-                args["page"] = json!(n);
-            }
-            "expand"
-        }
-        "click" => {
-            args["id"] = json!(number(p, 0, "id", "aib click <id>")?);
-            "click"
-        }
-        "click-at" => {
-            let num = |at: usize, what: &str| -> Result<f64> {
-                let s = p.pos.get(at).ok_or_else(|| anyhow!("missing {what}. usage: aib click-at <x> <y> [--id N]"))?;
-                s.parse().map_err(|_| anyhow!("{what} must be a number, got {s:?}"))
-            };
-            args["x"] = json!(num(0, "x")?);
-            args["y"] = json!(num(1, "y")?);
-            if let Some(n) = flag_number(p, "id")? {
-                args["id"] = json!(n);
-            }
-            "click_at"
-        }
-        "type" => {
-            args["id"] = json!(number(p, 0, "id", "aib type <id> <text> [--submit]")?);
-            let text = p.pos.get(1).ok_or_else(|| anyhow!("missing text. usage: aib type <id> <text> [--submit]"))?;
-            args["text"] = if text == "-" {
-                let mut s = String::new();
-                std::io::Read::read_to_string(&mut std::io::stdin(), &mut s)?;
-                json!(s.strip_suffix('\n').map(|t| t.strip_suffix('\r').unwrap_or(t)).unwrap_or(&s))
-            } else {
-                json!(text)
-            };
-            if p.on.contains("submit") {
-                args["submit"] = json!(true);
-            }
-            "type"
-        }
-        "select" => {
-            args["id"] = json!(number(p, 0, "id", "aib select <id> <option>")?);
-            args["value"] = json!(p.pos.get(1).ok_or_else(|| anyhow!("missing option. usage: aib select <id> <option>"))?);
-            "select"
-        }
-        "fill" => {
-            if p.pos.is_empty() {
-                bail!("missing fields. usage: aib fill <id>=<text> ... (<id>:=<json> for true/false/lists)");
-            }
-            args["fields"] = Value::Array(p.pos.iter().map(|s| field(s)).collect::<Result<_>>()?);
-            "fill"
-        }
-        "upload" => {
-            args["id"] = json!(number(p, 0, "id", "aib upload <id> <file> ...")?);
-            if p.pos.len() < 2 {
-                bail!("missing file. usage: aib upload <id> <file> ...");
-            }
-            // the daemon runs elsewhere: paths must not depend on this folder
-            let paths: Result<Vec<String>> = p.pos[1..]
-                .iter()
-                .map(|f| Ok(std::path::absolute(f).map_err(|e| anyhow!("{f}: {e}"))?.to_string_lossy().into_owned()))
-                .collect();
-            args["paths"] = json!(paths?);
-            "upload"
-        }
-        "scroll" => {
-            let (mut dir, mut amount) = (None, None);
-            for a in &p.pos {
-                if matches!(a.as_str(), "down" | "up" | "top" | "bottom") {
-                    dir = Some(a.clone());
-                } else if let Ok(n) = a.parse::<f64>() {
-                    amount = Some(n);
-                } else {
-                    bail!("usage: aib scroll [down|up|top|bottom] [screens]");
-                }
-            }
-            if let Some(d) = dir {
-                args["direction"] = json!(d);
-            }
-            if let Some(a) = amount {
-                args["amount"] = json!(a);
-            }
-            "scroll"
-        }
-        "tab" => {
-            let action = p.pos.first().map(String::as_str).unwrap_or("");
-            if !matches!(action, "list" | "switch" | "close") {
-                bail!("usage: aib tab list | switch <n> | close <n>");
-            }
-            args["action"] = json!(action);
-            if action != "list" {
-                args["index"] = json!(number(p, 1, "tab number", "aib tab switch <n>")?);
-            }
-            "tab"
-        }
-        "screenshot" => {
-            if let Some(id) = p.pos.first() {
-                args["id"] = json!(id.parse::<u64>().map_err(|_| anyhow!("usage: aib screenshot [id] [--grid] [--no-marks]"))?);
-            }
-            if p.on.contains("grid") {
-                args["grid"] = json!(true);
-            }
-            if p.on.contains("no-marks") {
-                args["marks"] = json!(false);
-            }
-            "screenshot"
-        }
-        other => bail!("{other} is not a page command"),
-    };
-    if let Some(n) = flag_number(p, "budget")? {
-        args["budget"] = json!(n);
-    }
-    Ok((tool, args))
+fn dev_env() -> bool {
+    std::env::var("AIB_DEV").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
 }
 
 // ---- client ----
 
 pub async fn run(args: Vec<String>) -> Result<()> {
     let cmd = args[0].as_str();
-    let p = parse(&args[1..])?;
+    let p = parse(cmd, &args[1..])?;
     let name = p.val.get("session").cloned().or_else(|| std::env::var("AIB_SESSION").ok().filter(|s| !s.is_empty())).unwrap_or_else(|| "default".into());
     if !valid_name(&name) {
         bail!("a session name is letters, digits, . _ - (at most 40), got {name:?}");
@@ -313,7 +83,14 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         "stop" => stop(&name, p.on.contains("all")).await,
         _ => {
             let (tool, targs) = build(cmd, &p)?;
-            let reply = request(&name, json!({"op": "call", "name": tool, "args": targs}), true, REPLY_WAIT).await?;
+            // No point starting a browser for a command that needs development mode: the process
+            // would start without it.
+            if (is_dev_command(cmd) || uses_target(&targs)) && !dev_env() && read_state(&name).is_none() {
+                bail!("{cmd} is a development-mode command: start the session with AIB_DEV=1 (for example `AIB_DEV=1 aib open <url>`; in PowerShell `$env:AIB_DEV=1` first)");
+            }
+            let cwd = std::env::current_dir().ok().map(|c| c.to_string_lossy().into_owned());
+            let wait = if tool == "steps" { STEPS_WAIT } else { REPLY_WAIT };
+            let reply = request(&name, json!({"op": "call", "name": tool, "args": targs, "cwd": cwd}), true, wait).await?;
             let text = reply["text"].as_str().unwrap_or("");
             if reply["ok"].as_bool() != Some(true) {
                 eprintln!("{text}");
@@ -411,8 +188,7 @@ fn spawn_daemon(name: &str) -> Result<()> {
     Ok(())
 }
 
-async fn status() -> Result<()> {
-    let mut any = false;
+fn session_names() -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(state_dir())
         .into_iter()
         .flatten()
@@ -420,7 +196,12 @@ async fn status() -> Result<()> {
         .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_owned))
         .collect();
     names.sort();
-    for n in names {
+    names
+}
+
+async fn status() -> Result<()> {
+    let mut any = false;
+    for n in session_names() {
         match request(&n, json!({"op": "ping"}), false, Duration::from_secs(5)).await {
             Ok(r) if r["ok"].as_bool() == Some(true) => {
                 any = true;
@@ -438,16 +219,7 @@ async fn status() -> Result<()> {
 }
 
 async fn stop(name: &str, all: bool) -> Result<()> {
-    let names: Vec<String> = if all {
-        std::fs::read_dir(state_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_owned))
-            .collect()
-    } else {
-        vec![name.to_string()]
-    };
+    let names: Vec<String> = if all { session_names() } else { vec![name.to_string()] };
     let mut stopped = 0;
     for n in &names {
         if request(n, json!({"op": "stop"}), false, Duration::from_secs(30)).await.is_ok() {
@@ -543,6 +315,11 @@ async fn reply(wr: &mut tokio::net::tcp::OwnedWriteHalf, v: Value) {
     let _ = wr.flush().await;
 }
 
+/// Tools that read or write files relative to the folder the command was given in.
+fn uses_cwd(tool: &str) -> bool {
+    matches!(tool, "export_test" | "visual_diff")
+}
+
 /// One connection, one request. True when the daemon should stop.
 async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path, name: &str) -> bool {
     let (rd, mut wr) = sock.into_split();
@@ -558,7 +335,7 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
     }
     match req["op"].as_str().unwrap_or("") {
         "ping" => {
-            reply(&mut wr, json!({"ok": true, "text": format!("pid {}", std::process::id())})).await;
+            reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" })})).await;
             false
         }
         "stop" => {
@@ -573,7 +350,28 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
                 reply(&mut wr, json!({"ok": false, "text": format!("{tool:?} is not a command of the command line")})).await;
                 return false;
             }
+            if (DEV_TOOLS.contains(&tool) || uses_target(&req["args"])) && !crate::dev::enabled() {
+                reply(
+                    &mut wr,
+                    json!({"ok": false, "text": format!(
+                        "development mode is off in this session's background process (it was started without AIB_DEV=1), so {} is not available. \
+Run `aib stop`, then repeat the command with AIB_DEV=1 set.",
+                        if DEV_TOOLS.contains(&tool) { format!("`{}`", tool.replace('_', "-")) } else { "naming an element by what it is (--testid, --css, --text, --role)".into() }
+                    )}),
+                )
+                .await;
+                return false;
+            }
+            // files go where the command was typed, not where the background process started
+            let before = if uses_cwd(tool) { req["cwd"].as_str().map(|c| (std::env::current_dir().ok(), std::env::set_current_dir(c))) } else { None };
+            if let Some((_, Err(e))) = &before {
+                reply(&mut wr, json!({"ok": false, "text": format!("cannot work in the folder the command was given in: {e}")})).await;
+                return false;
+            }
             let o = runner.run(tool, &req["args"]).await;
+            if let Some((Some(old), _)) = before {
+                let _ = std::env::set_current_dir(old);
+            }
             let image = o.picture.as_deref().and_then(|img| save_picture(shots, name, img));
             reply(&mut wr, json!({"ok": o.ok, "text": o.text, "image": image})).await;
             runner.after(&o).await;
@@ -605,48 +403,8 @@ fn save_picture(dir: &Path, name: &str, img: &[u8]) -> Option<String> {
 mod tests {
     use super::*;
 
-    fn p(a: &[&str]) -> Parsed {
-        parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>()).unwrap()
-    }
-
     #[test]
-    fn commands_become_tool_calls() {
-        assert_eq!(build("click", &p(&["7"])).unwrap(), ("click", json!({"id": 7})));
-        assert_eq!(build("open", &p(&["https://x.test/", "--budget", "3000"])).unwrap(), ("open", json!({"url": "https://x.test/", "budget": 3000})));
-        assert_eq!(build("type", &p(&["4", "hello world", "--submit"])).unwrap(), ("type", json!({"id": 4, "text": "hello world", "submit": true})));
-        assert_eq!(build("find", &p(&["total", "price"])).unwrap(), ("find", json!({"query": "total price"})));
-        assert_eq!(build("scroll", &p(&["up", "0.5"])).unwrap(), ("scroll", json!({"direction": "up", "amount": 0.5})));
-        assert_eq!(build("click-at", &p(&["10", "-5", "--id", "3"])).unwrap(), ("click_at", json!({"x": 10.0, "y": -5.0, "id": 3})));
-        assert_eq!(build("tab", &p(&["switch", "2"])).unwrap(), ("tab", json!({"action": "switch", "index": 2})));
-    }
-
-    #[test]
-    fn fill_takes_text_and_json() {
-        let (_, a) = build("fill", &p(&["3=a=b", "5:=true", "6:=[\"x\",\"y\"]"])).unwrap();
-        assert_eq!(a, json!({"fields": [{"id": 3, "value": "a=b"}, {"id": 5, "value": true}, {"id": 6, "value": ["x", "y"]}]}));
-        assert!(build("fill", &p(&["x=1"])).is_err());
-        assert!(build("fill", &p(&["5:=nope"])).is_err());
-    }
-
-    #[test]
-    fn bad_input_is_an_error_not_a_guess() {
-        assert!(build("click", &p(&[])).is_err());
-        assert!(build("click", &p(&["abc"])).is_err());
-        assert!(build("tab", &p(&["nope"])).is_err());
-        assert!(parse(&["--nope".to_string()]).is_err());
-        assert!(valid_name("work-1") && !valid_name("a/b") && !valid_name(""));
-    }
-
-    #[test]
-    fn every_command_builds_into_an_allowed_tool() {
-        // a typo in either list would only show at run time
-        for (cmd, a) in [("open", vec!["u"]), ("read", vec![]), ("find", vec!["x"]), ("outline", vec![]), ("expand", vec!["1"]), ("click", vec!["1"]),
-            ("click-at", vec!["1", "2"]), ("type", vec!["1", "t"]), ("select", vec!["1", "o"]), ("fill", vec!["1=a"]), ("upload", vec!["1", "f"]),
-            ("scroll", vec![]), ("tab", vec!["list"]), ("handoff", vec![]), ("resume", vec![]), ("screenshot", vec![])]
-        {
-            let (tool, _) = build(cmd, &p(&a)).unwrap();
-            assert!(TOOLS.contains(&tool), "{cmd} builds {tool}, which the daemon would refuse");
-            assert!(is_command(cmd));
-        }
+    fn session_names() {
+        assert!(valid_name("work-1") && valid_name("a.b_c") && !valid_name("a/b") && !valid_name("") && !valid_name(&"x".repeat(41)));
     }
 }
