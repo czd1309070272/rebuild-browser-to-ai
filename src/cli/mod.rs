@@ -66,6 +66,22 @@ fn dev_env() -> bool {
 
 // ---- client ----
 
+/// `aib --session x console` means `aib console --session x`: leading `--session` / `--budget`
+/// are moved behind the command when a page command follows them.
+pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
+    let mut i = 0;
+    while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget") {
+        i += 2;
+    }
+    if i == 0 || !args.get(i).is_some_and(|c| is_command(c)) {
+        return args;
+    }
+    let mut out = vec![args[i].clone()];
+    out.extend_from_slice(&args[i + 1..]);
+    out.extend_from_slice(&args[..i]);
+    out
+}
+
 pub async fn run(args: Vec<String>) -> Result<()> {
     let cmd = args[0].as_str();
     let p = parse(cmd, &args[1..])?;
@@ -402,6 +418,16 @@ fn save_picture(dir: &Path, name: &str, img: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_options_may_come_first() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(hoist_global_options(v(&["--session", "x", "console", "--new"])), v(&["console", "--new", "--session", "x"]));
+        assert_eq!(hoist_global_options(v(&["--session", "x", "--budget", "900", "read"])), v(&["read", "--session", "x", "--budget", "900"]));
+        assert_eq!(hoist_global_options(v(&["open", "http://a", "--session", "x"])), v(&["open", "http://a", "--session", "x"]));
+        // not a page command: left alone
+        assert_eq!(hoist_global_options(v(&["--session", "x", "http://a"])), v(&["--session", "x", "http://a"]));
+    }
 
     #[test]
     fn session_names() {

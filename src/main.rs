@@ -18,7 +18,7 @@ use std::time::Instant;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
     if args.first().map(String::as_str) == Some("mcp") {
         return mcp::serve().await;
     }
