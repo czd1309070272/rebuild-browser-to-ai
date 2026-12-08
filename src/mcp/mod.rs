@@ -1,4 +1,7 @@
 //! Minimal MCP server over stdio (newline-delimited JSON-RPC). Logs go to stderr only.
+//!
+//! The work of one tool call lives in `Runner`, which the CLI's background process (`aib daemon`)
+//! uses too: both front ends get the same page text, diffs, ids and recovery behaviour.
 
 use crate::cdp::Mode;
 use crate::session::Session;
@@ -22,140 +25,122 @@ use tools::*;
 
 const CALL_CAP: std::time::Duration = std::time::Duration::from_secs(90); // longest a single tool call may take
 
-pub async fn serve() -> Result<()> {
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
-    let mut out = tokio::io::stdout();
-    let mut session: Option<Session> = None;
-    let dash = crate::dash::start().await;
-    let mut evidence = crate::evidence::Evidence::start();
-    if let Some(e) = &evidence {
-        eprintln!("aib: evidence (screenshot + log per action, not shown to the AI): {}", e.dir().display());
-    }
-    let mut announced = false;
+/// What one tool call produced.
+pub struct Outcome {
+    pub ok: bool,
+    pub text: String,
+    /// a JPEG, for the tools that return a picture
+    pub picture: Option<Vec<u8>>,
+    pub ms: u128,
+    seq: Option<u64>,
+    info: (String, Value, bool, u128), // for the evidence trail
+}
 
-    while let Some(line) = lines.next_line().await? {
-        if line.trim().is_empty() {
-            continue;
+/// The browser session and the side channels around it (watch page, evidence trail).
+pub struct Runner {
+    session: Option<Session>,
+    dash: Option<crate::dash::Shared>,
+    evidence: Option<crate::evidence::Evidence>,
+    announced: bool,
+}
+
+impl Runner {
+    pub async fn new() -> Self {
+        let dash = crate::dash::start().await;
+        let evidence = crate::evidence::Evidence::start();
+        if let Some(e) = &evidence {
+            eprintln!("aib: evidence (screenshot + log per action, not shown to the AI): {}", e.dir().display());
         }
-        let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
-        let method = req["method"].as_str().unwrap_or("");
-        let Some(id) = req.get("id").cloned() else { continue }; // notification: no reply
-        let mut current_seq: Option<u64> = None;
-        let mut call_info: Option<(String, Value, bool, u128)> = None; // for the evidence trail
+        Self { session: None, dash, evidence, announced: false }
+    }
 
-        let reply = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "aib", "version": env!("CARGO_PKG_VERSION")}
-            })),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools()})),
-            "tools/call" => {
-                let name = req["params"]["name"].as_str().unwrap_or("").to_string();
-                let args = req["params"]["arguments"].clone();
-                let watching = dash.as_ref().is_some_and(|d| d.lock().unwrap().watching());
-                // before an action on an element: where it is, and what the page looked like
-                let mut before: Option<(Option<[f64; 4]>, Option<(Vec<u8>, f64)>)> = None;
-                if watching && matches!(name.as_str(), "click" | "type" | "select") {
-                    if let (Some(s), Some(id)) = (session.as_ref(), args["id"].as_u64()) {
-                        let bx = s.element_box(id as u32).await;
-                        before = Some((bx, s.screenshot().await));
-                    }
-                }
-                let t = Instant::now();
-                // no tool call may leave the AI waiting for ever, whatever the page does
-                // (a batch keeps each of its steps to CALL_CAP itself, and the whole to its own limit)
-                let cap = if name == "steps" { steps::STEPS_CAP + Duration::from_secs(15) } else { CALL_CAP };
-                let res = match tokio::time::timeout(cap, call(&mut session, &name, &args)).await {
-                    Ok(r) => r,
-                    Err(_) => Err(anyhow!(
-                        "{name} did not finish within {} s and was abandoned (the page may be frozen, blocked by a dialog, or never finishing loading). Call read to see what is on screen, or open the page again.",
-                        cap.as_secs()
-                    )),
-                };
-                let ms = t.elapsed().as_millis();
-                let (mut ok, mut text) = match &res {
-                    Ok(t) => (true, t.clone()),
-                    Err(e) => (false, e.to_string()),
-                };
-                // a frozen page cannot be revived: close that browser so the next call starts clean
-                // (logins live in the profile and survive)
-                if session.as_ref().is_some_and(|s| s.stalled()) {
-                    if let Some(s) = session.take() {
-                        let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
-                    }
-                    text.push_str("\n(The page stopped responding, so the browser was restarted. Open the page again.)");
-                }
-                // a picture goes out with its context; a failed one says why
-                let mut picture: Option<Vec<u8>> = None;
-                if ok && name == "screenshot" {
-                    if let Some(s) = session.as_ref() {
-                        match shot::take(s, &args).await {
-                            Ok((img, t)) => {
-                                picture = Some(img);
-                                text = t;
-                            }
-                            Err(e) => {
-                                ok = false;
-                                text = e;
-                            }
-                        }
-                    }
-                }
-                if ok && name == "click_at" {
-                    if let Some((img, head)) = match session.as_ref() {
-                        Some(s) => shot::landing(s).await,
-                        None => None,
-                    } {
-                        picture = Some(img);
-                        text = format!("{head}\n\n{text}");
-                    }
-                }
-                call_info = Some((name.clone(), args.clone(), ok, ms));
-                if let Some(d) = &dash {
-                    let mut d = d.lock().unwrap();
-                    let seq = d.push(&name, &args, ms, ok, text.clone());
-                    current_seq = Some(seq);
-                    if let Some((bx, shot)) = before {
-                        if let Some(e) = d.event_mut(seq) {
-                            e.target = bx;
-                            if let Some((img, vw)) = shot {
-                                e.before = Some(img);
-                                e.vw = vw;
-                            }
-                        }
-                    }
-                    if !announced {
-                        announced = true;
-                        // at the end, so verification/login warnings stay on the first line
-                        text = format!("{text}\n[the user can watch this browser live at http://127.0.0.1:{}]", d.port);
-                    }
-                }
-                Ok(if let Some(img) = picture {
-                    use base64::Engine;
-                    let data = base64::engine::general_purpose::STANDARD.encode(img);
-                    json!({"content": [
-                        {"type": "image", "data": data, "mimeType": "image/jpeg"},
-                        {"type": "text", "text": text}
-                    ]})
-                } else if ok {
-                    json!({"content": [{"type": "text", "text": format!("{text}\n\n({ms} ms)")}]})
-                } else {
-                    json!({"isError": true, "content": [{"type": "text", "text": text}]})
-                })
+    /// One tool call, start to finish.
+    pub async fn run(&mut self, name: &str, args: &Value) -> Outcome {
+        let watching = self.dash.as_ref().is_some_and(|d| d.lock().unwrap().watching());
+        // before an action on an element: where it is, and what the page looked like
+        let mut before: Option<(Option<[f64; 4]>, Option<(Vec<u8>, f64)>)> = None;
+        if watching && matches!(name, "click" | "type" | "select") {
+            if let (Some(s), Some(id)) = (self.session.as_ref(), args["id"].as_u64()) {
+                let bx = s.element_box(id as u32).await;
+                before = Some((bx, s.screenshot().await));
             }
-            _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
+        }
+        let t = Instant::now();
+        // no tool call may leave the AI waiting for ever, whatever the page does
+        // (a batch keeps each of its steps to CALL_CAP itself, and the whole to its own limit)
+        let cap = if name == "steps" { steps::STEPS_CAP + Duration::from_secs(15) } else { CALL_CAP };
+        let res = match tokio::time::timeout(cap, call(&mut self.session, name, args)).await {
+            Ok(r) => r,
+            Err(_) => Err(anyhow!(
+                "{name} did not finish within {} s and was abandoned (the page may be frozen, blocked by a dialog, or never finishing loading). Call read to see what is on screen, or open the page again.",
+                cap.as_secs()
+            )),
         };
-        let msg = match reply {
-            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
-            Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+        let ms = t.elapsed().as_millis();
+        let (mut ok, mut text) = match &res {
+            Ok(t) => (true, t.clone()),
+            Err(e) => (false, e.to_string()),
         };
-        out.write_all(format!("{msg}\n").as_bytes()).await?;
-        out.flush().await?;
+        // a frozen page cannot be revived: close that browser so the next call starts clean
+        // (logins live in the profile and survive)
+        if self.session.as_ref().is_some_and(|s| s.stalled()) {
+            if let Some(s) = self.session.take() {
+                let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
+            }
+            text.push_str("\n(The page stopped responding, so the browser was restarted. Open the page again.)");
+        }
+        // a picture goes out with its context; a failed one says why
+        let mut picture: Option<Vec<u8>> = None;
+        if ok && name == "screenshot" {
+            if let Some(s) = self.session.as_ref() {
+                match shot::take(s, args).await {
+                    Ok((img, t)) => {
+                        picture = Some(img);
+                        text = t;
+                    }
+                    Err(e) => {
+                        ok = false;
+                        text = e;
+                    }
+                }
+            }
+        }
+        if ok && name == "click_at" {
+            if let Some((img, head)) = match self.session.as_ref() {
+                Some(s) => shot::landing(s).await,
+                None => None,
+            } {
+                picture = Some(img);
+                text = format!("{head}\n\n{text}");
+            }
+        }
+        let mut seq = None;
+        if let Some(d) = &self.dash {
+            let mut d = d.lock().unwrap();
+            let n = d.push(name, args, ms, ok, text.clone());
+            seq = Some(n);
+            if let Some((bx, shot)) = before {
+                if let Some(e) = d.event_mut(n) {
+                    e.target = bx;
+                    if let Some((img, vw)) = shot {
+                        e.before = Some(img);
+                        e.vw = vw;
+                    }
+                }
+            }
+            if !self.announced {
+                self.announced = true;
+                // at the end, so verification/login warnings stay on the first line
+                text = format!("{text}\n[the user can watch this browser live at http://127.0.0.1:{}]", d.port);
+            }
+        }
+        Outcome { ok, text, picture, ms, seq, info: (name.to_string(), args.clone(), ok, ms) }
+    }
 
-        // after replying (so the AI never waits on it): page state + screenshot for the watch page
-        if let (Some(d), Some(seq), Some(s)) = (&dash, current_seq, session.as_ref()) {
+    /// After the reply went out (so the AI never waits on it): page state + screenshot for the
+    /// watch page, and the evidence trail.
+    pub async fn after(&mut self, o: &Outcome) {
+        if let (Some(d), Some(seq), Some(s)) = (&self.dash, o.seq, self.session.as_ref()) {
             let watching = d.lock().unwrap().watching();
             let shot = if watching { s.screenshot().await } else { None };
             let mut d = d.lock().unwrap();
@@ -171,11 +156,10 @@ pub async fn serve() -> Result<()> {
                 }
             }
         }
-
-        // evidence trail: a screenshot of the page after each action, written to disk only
-        if let (Some(ev), Some((tool, targs, ok, ms))) = (evidence.as_mut(), call_info.as_ref()) {
+        let (tool, targs, ok, ms) = &o.info;
+        if let Some(ev) = self.evidence.as_mut() {
             if crate::evidence::Evidence::wants(tool) {
-                if let Some(s) = session.as_ref() {
+                if let Some(s) = self.session.as_ref() {
                     let shot = s.screenshot().await.map(|(img, _)| img);
                     let url = s.last.as_ref().map(|p| p.url.as_str()).unwrap_or("");
                     ev.record(tool, targs, *ok, *ms, url, shot.as_deref());
@@ -184,9 +168,69 @@ pub async fn serve() -> Result<()> {
         }
     }
 
-    if let Some(s) = session {
-        s.close().await;
+    pub async fn close(&mut self) {
+        if let Some(s) = self.session.take() {
+            s.close().await;
+        }
     }
+}
+
+pub async fn serve() -> Result<()> {
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let mut out = tokio::io::stdout();
+    let mut runner = Runner::new().await;
+
+    while let Some(line) = lines.next_line().await? {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(req) = serde_json::from_str::<Value>(&line) else { continue };
+        let method = req["method"].as_str().unwrap_or("");
+        let Some(id) = req.get("id").cloned() else { continue }; // notification: no reply
+        let mut done: Option<Outcome> = None;
+
+        let reply = match method {
+            "initialize" => Ok(json!({
+                "protocolVersion": req["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "aib", "version": env!("CARGO_PKG_VERSION")}
+            })),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": tools()})),
+            "tools/call" => {
+                let name = req["params"]["name"].as_str().unwrap_or("").to_string();
+                let args = req["params"]["arguments"].clone();
+                let o = runner.run(&name, &args).await;
+                let res = if let Some(img) = &o.picture {
+                    use base64::Engine;
+                    let data = base64::engine::general_purpose::STANDARD.encode(img);
+                    json!({"content": [
+                        {"type": "image", "data": data, "mimeType": "image/jpeg"},
+                        {"type": "text", "text": o.text}
+                    ]})
+                } else if o.ok {
+                    json!({"content": [{"type": "text", "text": format!("{}\n\n({} ms)", o.text, o.ms)}]})
+                } else {
+                    json!({"isError": true, "content": [{"type": "text", "text": o.text}]})
+                };
+                done = Some(o);
+                Ok(res)
+            }
+            _ => Err(json!({"code": -32601, "message": format!("method not found: {method}")})),
+        };
+        let msg = match reply {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err(error) => json!({"jsonrpc": "2.0", "id": id, "error": error}),
+        };
+        out.write_all(format!("{msg}\n").as_bytes()).await?;
+        out.flush().await?;
+
+        if let Some(o) = &done {
+            runner.after(o).await;
+        }
+    }
+
+    runner.close().await;
     Ok(())
 }
 

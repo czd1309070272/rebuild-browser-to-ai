@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 mod cdp;
+mod cli;
 mod dash;
 mod dev;
 mod evidence;
@@ -28,9 +29,13 @@ async fn main() -> Result<()> {
     if args.first().map(String::as_str) == Some("login") {
         return login(args.get(1).map(String::as_str)).await;
     }
+    // page commands (aib open, aib click 12 ...) go to a background process that keeps the browser
+    if args.first().is_some_and(|a| cli::is_command(a)) {
+        return cli::run(args).await;
+    }
     let json_out = args.iter().any(|a| a == "--json");
     let Some(url) = args.iter().find(|a| !a.starts_with("--")) else {
-        bail!("usage: aib <url> [--json] | aib mcp | aib login [url] | aib clear [site] [--yes]");
+        bail!("usage: aib <url> [--json] | aib open <url> and other page commands (aib help) | aib mcp | aib login [url] | aib clear [site] [--yes]");
     };
 
     let t0 = Instant::now();

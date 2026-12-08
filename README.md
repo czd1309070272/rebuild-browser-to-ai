@@ -151,11 +151,42 @@ aib login https://example.com/
 ## 命令行
 
 ```
-aib <url> [--json]      打印重构后的页面和耗时
+aib <url> [--json]      打印重构后的页面和耗时（一次性，不保留浏览器）
 aib mcp                 运行 MCP 服务
 aib login [url]         用保存的配置目录开一个窗口登录
 aib clear [site] [-y]   清除一个站点，或整个配置目录
 ```
+
+### 页面命令（与 MCP 并存）
+
+不想让工具定义占上下文，或想用管道过滤输出时，可以直接在命令行里操作页面。回复的文本、编号、变化行都与 MCP 完全相同，因为两者共用同一套实现；MCP 照常可用，两种方式可以同时存在。
+
+```
+aib open <url>                  打开页面
+aib read [--page N] [--section N]
+aib find <文字>                 只给包含它的行
+aib outline                     标题列表
+aib expand <region>             展开折叠区
+aib click <id>
+aib type <id> <文字> [--submit] 替换输入框的值（文字写 - 则从标准输入读）
+aib select <id> <选项>
+aib fill <id>=<文字> ...        一次填多个；true/false/列表写成 <id>:=<json>，如 5:=true
+aib upload <id> <文件> ...      相对路径按当前目录解析
+aib scroll [down|up|top|bottom] [屏数]
+aib tab list | switch <n> | close <n>
+aib handoff | resume            把页面交给用户（登录、验证），再收回
+aib screenshot [id] [--grid] [--no-marks]   存成文件并打印路径（需要 AIB_VISION=1）
+aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
+aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏览器
+```
+
+选项：`--session 名字`（或 `AIB_SESSION`）选会话，每个会话有自己的浏览器和标签页，默认 `default`；`--budget N` 同 MCP 的 `budget`。出错时回复写到 stderr，退出码为 1。
+
+- **后台进程。** 第一条命令会自动拉起 `aib daemon` 保持浏览器，之后的命令发给它，所以编号和页面状态在命令之间延续。它只监听 `127.0.0.1` 的随机端口，端口和令牌存在 `%LOCALAPPDATA%\aib\daemon\<会话>.json`，没有令牌的请求会被拒绝；日志在同目录的 `<会话>.log`。
+- **自动退出。** 超过 `AIB_DAEMON_IDLE` 秒（默认 1800）没有命令，后台进程会关掉浏览器并退出；`aib stop` 随时关闭。
+- **环境变量只在拉起时生效。** `AIB_VISION`、`AIB_HEADED` 等由第一条命令的环境决定；要改就 `aib stop` 后重来。
+- **配置目录是独占的。** MCP 服务、`aib login`、命令行后台进程谁先占用，其余的会改用临时目录（回复里会说明）。要登录时先 `aib stop`。
+- **没有开发工具。** `console`、`network`、`check`、`evaluate` 等开发模式的工具暂不提供给命令行。
 
 ## 配置
 
@@ -173,6 +204,8 @@ aib clear [site] [-y]   清除一个站点，或整个配置目录
 | `AIB_ACTION_DIFF=off` | 操作后一律返回整页，不只返回变化的行（遇到怀疑差异时的保险） |
 | `AIB_QUIET_MS` | DOM 静止多久才取快照（默认 150） |
 | `AIB_DASHBOARD_PORT` | 观察页端口，或 `off` |
+| `AIB_SESSION` | 命令行的会话名（默认 `default`），等同 `--session` |
+| `AIB_DAEMON_IDLE` | 命令行后台进程空闲多少秒后退出（默认 1800） |
 | `AIB_EVIDENCE` | `off`，或证据记录的目录 |
 
 ## 代码结构
@@ -180,10 +213,11 @@ aib clear [site] [-y]   清除一个站点，或整个配置目录
 ```
 src/
   main.rs        入口和命令行
+  cli.rs         页面命令（aib open / click ...）和保持浏览器的后台进程
   cdp/           DevTools 协议：client（收发、超时）、browser（启动与模式）、profile（配置目录）
   session/       一个持久会话：标签页、导航、输入、等待页面稳定、截图
   reform/        页面重构：快照 → 树 → 文本行；控件识别、折叠、表格、广告、验证页检测、视觉标记
-  mcp/           MCP 服务：工具列表、调度、分页渲染、截图的上下文说明
+  mcp/           MCP 服务：工具列表、调度、分页渲染、截图的上下文说明；`Runner` 是一次工具调用的实现，命令行也用它
   vision.rs      AIB_VISION 开关
   dash.rs        观察页
   evidence.rs    证据记录

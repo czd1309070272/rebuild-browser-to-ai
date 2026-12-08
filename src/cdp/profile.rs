@@ -56,7 +56,7 @@ impl Profile {
         match try_lock(&path) {
             Some(lock) => Ok(Self { path, persistent: true, _lock: Some(lock) }),
             None => anyhow::bail!(
-                "the aib profile {} is in use by another aib (usually the MCP server of an AI session). \
+                "the aib profile {} is in use by another aib (usually the MCP server of an AI session, or the background process of the command line: `aib stop`). \
 Close that session, or ask the AI to open the site and hand it to you (handoff) to sign in there.",
                 path.display()
             ),
