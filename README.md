@@ -180,6 +180,8 @@ aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=
 aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏览器
 ```
 
+`aib help` 列出全部命令；`aib <命令> --help`（或 `aib help <命令>`）只给这一条命令的用法和选项。
+
 选项：`--session 名字`（或 `AIB_SESSION`）选会话，每个会话有自己的浏览器和标签页，默认 `default`；`--budget N` 同 MCP 的 `budget`。出错时回复写到 stderr，退出码为 1。
 
 - **后台进程。** 第一条命令会自动拉起 `aib daemon` 保持浏览器，之后的命令发给它，所以编号和页面状态在命令之间延续。它只监听 `127.0.0.1` 的随机端口，端口和令牌存在 `%LOCALAPPDATA%\aib\daemon\<会话>.json`，没有令牌的请求会被拒绝；日志在同目录的 `<会话>.log`。

@@ -83,6 +83,48 @@ The browser stays open between commands and closes after 30 minutes without one 
 Also: aib <url> [--json] (one-shot), aib mcp (MCP server), aib login [url], aib clear [site] [--yes].
 ";
 
+/// The part of `HELP` that is about one command (its usage lines, plus how to name an element and
+/// the global options where they apply). Cut from `HELP` so the two cannot drift apart.
+pub fn command_help(cmd: &str) -> Option<String> {
+    let lines: Vec<&str> = HELP.lines().collect();
+    let names = |l: &str| -> Vec<String> {
+        // "  aib status | aib stop [--all]", "  aib handoff | resume": every command a usage line names
+        let Some(rest) = l.strip_prefix("  aib ") else { return vec![] };
+        let mut out = vec![rest.split_whitespace().next().unwrap_or("").to_string()];
+        if let Some((_, after)) = rest.split_once(" | ") {
+            out.push(after.trim_start_matches("aib ").split_whitespace().next().unwrap_or("").to_string());
+        }
+        out
+    };
+    let mut out = String::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if names(lines[i]).iter().any(|n| n == cmd) {
+            // two examples share a line in HELP: keep this command's
+            out.push_str(lines[i].split("        aib ").next().unwrap_or(""));
+            out.push('\n');
+            while i + 1 < lines.len() && lines[i + 1].starts_with("            ") {
+                i += 1;
+                out.push_str(lines[i]);
+                out.push('\n');
+            }
+        }
+        i += 1;
+    }
+    if out.is_empty() {
+        return None;
+    }
+    let (_, target) = opts(cmd);
+    if target {
+        out.push_str("\nWith AIB_DEV=1 the element can be named instead of numbered: --testid X | --css X | --text X | --role X [--kind K] [--nth N] [--within CSS]\n  e.g. aib click --text Save\n");
+    }
+    if is_dev_command(cmd) {
+        out.push_str("\nDevelopment-mode command: start the session with AIB_DEV=1 (aib stop first if it is already running without it).\n");
+    }
+    out.push_str("\nOptions for every command: --session NAME (or AIB_SESSION), --budget N (characters per page of output).\n`aib help` lists all commands.\n");
+    Some(out)
+}
+
 // ---- options ----
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -640,6 +682,21 @@ mod tests {
         assert!(build("check", &p("check", &["--visible", "maybe"])).is_err());
         assert!(build("console", &p("console", &["--limit", "many"])).is_err());
         assert!(build("steps", &p("steps", &["nope"])).is_err());
+    }
+
+    #[test]
+    fn every_command_has_its_own_help() {
+        for c in COMMANDS.iter().filter(|c| !matches!(**c, "daemon" | "help")) {
+            let h = command_help(c).unwrap_or_else(|| panic!("no help for {c}"));
+            assert!(h.contains(&format!("aib {c}")) || *c == "resume", "{c}: {h}");
+        }
+        let e = command_help("emulate").unwrap();
+        assert!(e.contains("--reset") && e.contains("--geolocation") && !e.contains("aib storage"), "{e}");
+        let click = command_help("click").unwrap();
+        assert!(click.contains("--text X") && !click.contains("aib console"), "{click}");
+        assert!(command_help("stop").unwrap().contains("--all") && command_help("status").unwrap().contains("aib status"));
+        assert!(command_help("resume").unwrap().contains("handoff"));
+        assert!(command_help("nonsense").is_none());
     }
 
     #[test]

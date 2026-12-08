@@ -12,7 +12,7 @@ mod args;
 
 use crate::mcp::Runner;
 use anyhow::{Result, anyhow, bail};
-use args::{DEV_TOOLS, HELP, TOOLS, build, is_dev_command, parse, uses_target};
+use args::{DEV_TOOLS, HELP, TOOLS, build, command_help, is_dev_command, parse, uses_target};
 pub use args::is_command;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -84,6 +84,16 @@ pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
 
 pub async fn run(args: Vec<String>) -> Result<()> {
     let cmd = args[0].as_str();
+    // `aib click --help`, `aib click -h`, `aib help click`: that command's usage, nothing else runs
+    let asks = if cmd == "help" { args.get(1).map(String::as_str) } else if args[1..].iter().any(|a| a == "--help") || args[1..] == ["-h".to_string()] { Some(cmd) } else { None };
+    if let Some(c) = asks.filter(|c| *c != "daemon") {
+        match command_help(c) {
+            Some(h) => print!("{h}"),
+            None if c.starts_with('-') => print!("{HELP}"),
+            None => bail!("no command {c:?}. `aib help` lists them"),
+        }
+        return Ok(());
+    }
     let p = parse(cmd, &args[1..])?;
     let name = p.val.get("session").cloned().or_else(|| std::env::var("AIB_SESSION").ok().filter(|s| !s.is_empty())).unwrap_or_else(|| "default".into());
     if !valid_name(&name) {
