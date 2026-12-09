@@ -114,8 +114,17 @@ impl<'a> Ctx<'a> {
         let id = match self.prior_ids.get(&backend) {
             Some(&old) if !self.used_ids.contains(&old) => old,
             _ => {
-                self.next_id += 1;
-                self.next_id - 1
+                // the page made this element again: it keeps the id of the one it replaced
+                let again = (!label.is_empty())
+                    .then(|| self.recreated.iter().position(|(id, k, l)| *k == kind && l == label && !self.used_ids.contains(id)))
+                    .flatten();
+                match again {
+                    Some(p) => self.recreated[p].0,
+                    None => {
+                        self.next_id += 1;
+                        self.next_id - 1
+                    }
+                }
             }
         };
         self.used_ids.insert(id);

@@ -18,8 +18,10 @@ const WAIT_JS: &str = r#"(c=>{
     let list=[];
     try{
       // (within: only inside a match of that selector; _rolesel / _kindsel are filled in by aib)
-      const qa=s=>{ if(t.within==null) return Array.from(document.querySelectorAll(s));
-        const out=[]; for(const c of document.querySelectorAll(t.within)) for(const e of c.querySelectorAll(s)) if(!out.includes(e)) out.push(e); return out; };
+      // (open shadow roots count: component libraries keep their inputs and buttons there)
+      const roots=[document]; for(let k=0;k<roots.length&&k<200;k++) for(const h of roots[k].querySelectorAll('*')) if(h.shadowRoot) roots.push(h.shadowRoot);
+      const inScope=e=>{ if(t.within==null) return true; for(let n=e;n;n=n.parentNode||n.host) if(n.nodeType===1&&n.matches(t.within)) return true; return false; };
+      const qa=s=>{ const out=[]; for(const r of roots) for(const e of r.querySelectorAll(s)) if(!out.includes(e)&&inScope(e)) out.push(e); return out; };
       const lab=e=>norm(e.innerText||e.getAttribute('aria-label')||e.getAttribute('placeholder')||e.title||(e.value&&typeof e.value==='string'?e.value:'')).toLowerCase();
       const byText=all=>{ const w=norm(t.text).toLowerCase(); const ex=all.filter(e=>lab(e)===w); return ex.length?ex:all.filter(e=>lab(e).includes(w)); };
       if(t.testid!=null){const q=String(t.testid).replace(/\\/g,'\\\\').replace(/"/g,'\\"');

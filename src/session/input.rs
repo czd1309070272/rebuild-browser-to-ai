@@ -18,6 +18,52 @@ pub(super) fn picker_format(ty: &str) -> &'static str {
 /// Separators of a cascader path ("Zhejiang / Hangzhou / West Lake").
 pub(super) const PATH_SEPS: &[char] = &['/', '>', '›', '／'];
 
+/// "Control+a" -> (key, code, windowsVirtualKeyCode, text it types, modifier bits: Alt 1, Control 2, Meta 4, Shift 8).
+fn parse_key(spec: &str) -> Result<(String, String, i64, Option<String>, i64)> {
+    let parts: Vec<&str> = if spec.len() > 1 && spec.ends_with('+') { vec![spec] } else { spec.split('+').collect() };
+    let (name, mods_in) = parts.split_last().ok_or_else(|| anyhow!("give a key, like Enter or Control+a"))?;
+    let mut mods = 0;
+    for m in mods_in {
+        mods |= match m.to_ascii_lowercase().as_str() {
+            "alt" | "option" => 1,
+            "control" | "ctrl" => 2,
+            "meta" | "cmd" | "command" => 4,
+            "shift" => 8,
+            other => bail!("unknown modifier {other:?} (Alt, Control, Meta, Shift)"),
+        };
+    }
+    let named = |k: &str, c: &str, vk: i64, t: Option<&str>| Ok((k.to_string(), c.to_string(), vk, t.map(str::to_string), mods));
+    match name.to_ascii_lowercase().as_str() {
+        "enter" | "return" => named("Enter", "Enter", 13, Some("\r")),
+        "escape" | "esc" => named("Escape", "Escape", 27, None),
+        "tab" => named("Tab", "Tab", 9, None),
+        "backspace" => named("Backspace", "Backspace", 8, None),
+        "delete" | "del" => named("Delete", "Delete", 46, None),
+        "space" | " " => named(" ", "Space", 32, Some(" ")),
+        "arrowup" | "up" => named("ArrowUp", "ArrowUp", 38, None),
+        "arrowdown" | "down" => named("ArrowDown", "ArrowDown", 40, None),
+        "arrowleft" | "left" => named("ArrowLeft", "ArrowLeft", 37, None),
+        "arrowright" | "right" => named("ArrowRight", "ArrowRight", 39, None),
+        "home" => named("Home", "Home", 36, None),
+        "end" => named("End", "End", 35, None),
+        "pageup" => named("PageUp", "PageUp", 33, None),
+        "pagedown" => named("PageDown", "PageDown", 34, None),
+        _ => {
+            let mut cs = name.chars();
+            match (cs.next(), cs.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => {
+                    let shifted = mods & 8 != 0;
+                    let ch = if shifted { c.to_ascii_uppercase() } else { c.to_ascii_lowercase() };
+                    Ok((ch.to_string(), format!("Key{}", c.to_ascii_uppercase()), c.to_ascii_uppercase() as i64, Some(ch.to_string()), mods))
+                }
+                (Some(c), None) if c.is_ascii_digit() => Ok((c.to_string(), format!("Digit{c}"), c as i64, Some(c.to_string()), mods)),
+                (Some(c), None) => Ok((c.to_string(), String::new(), c as i64, Some(c.to_string()), mods)),
+                _ => bail!("unknown key {name:?}: use Enter, Escape, Tab, Backspace, Delete, Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown or one character"),
+            }
+        }
+    }
+}
+
 impl Session {
     pub(super) fn backend(&self, id: u32) -> Result<i64> {
         self.elements
@@ -161,6 +207,44 @@ impl Session {
                     .await?;
             }
         }
+        self.after_action(&mut ev).await;
+        Ok(())
+    }
+
+    /// Press a key or a chord ("Enter", "ArrowDown", "Control+a", "Shift+Tab") on the element with
+    /// the focus, or on element `id` after focusing it.
+    pub async fn press_key(&mut self, id: Option<u32>, spec: &str) -> Result<()> {
+        let (key, code, vk, text, mods) = parse_key(spec)?;
+        let mut ev = self.cdp().subscribe();
+        if let Some(id) = id {
+            let bid = self.backend(id)?;
+            self.cdp()
+                .send("DOM.focus", json!({"backendNodeId": bid}), self.s())
+                .await
+                .map_err(|e| anyhow!("cannot focus element {id}: {e}"))?;
+        }
+        // editing chords are commands in the browser, not characters
+        let command = match (mods & 6 != 0, key.to_ascii_lowercase().as_str()) {
+            (true, "a") => Some("selectAll"),
+            (true, "c") => Some("copy"),
+            (true, "x") => Some("cut"),
+            (true, "v") => Some("paste"),
+            (true, "z") => Some("undo"),
+            (true, "y") => Some("redo"),
+            _ => None,
+        };
+        let typed = if mods & 6 != 0 || mods & 1 != 0 { None } else { text };
+        let mut down = json!({"type": if typed.is_some() { "keyDown" } else { "rawKeyDown" }, "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods});
+        if let Some(t) = &typed {
+            down["text"] = json!(t);
+        }
+        if let Some(c) = command {
+            down["commands"] = json!([c]);
+        }
+        self.cdp().send("Input.dispatchKeyEvent", down, self.s()).await?;
+        self.cdp()
+            .send("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods}), self.s())
+            .await?;
         self.after_action(&mut ev).await;
         Ok(())
     }

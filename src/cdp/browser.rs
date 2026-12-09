@@ -290,7 +290,8 @@ impl Browser {
             "--disable-default-apps",
             "--disable-component-update",
             "--disable-renderer-backgrounding",
-            "--disable-features=Translate,MediaRouter",
+            // (a switch given twice keeps only the last value: everything goes in this one)
+            if mode == Mode::Visible { "--disable-features=Translate,MediaRouter" } else { "--disable-features=Translate,MediaRouter,IsolateOrigins,site-per-process" },
             "--mute-audio",
             "--hide-scrollbars",
             "about:blank",
@@ -298,6 +299,9 @@ impl Browser {
         match mode {
             Mode::Headless => {
                 cmd.arg("--headless=new");
+                // embedded frames (a payment or code widget, an embedded form) stay in the page's
+                // process, so their content is in the same DOM snapshot and clickable like the rest
+                cmd.args(["--disable-site-per-process", "--disable-site-isolation-trials"]);
                 // pictures only cost time, unless the reader can look at them
                 if !crate::vision::enabled() {
                     cmd.arg("--blink-settings=imagesEnabled=false");
@@ -309,6 +313,7 @@ impl Browser {
                 cmd.arg(format!("--window-size={},{}", WINDOW.0, WINDOW.1));
                 if mode == Mode::Background {
                     cmd.arg(format!("--window-position={},{}", OFFSCREEN.0, OFFSCREEN.1));
+                    cmd.args(["--disable-site-per-process", "--disable-site-isolation-trials"]); // the AI's view, as in headless
                 }
             }
         }

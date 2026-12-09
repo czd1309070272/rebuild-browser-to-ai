@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 pub const COMMANDS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click-at", "type", "select", "fill", "upload", "scroll", "tab", "handoff",
+    "open", "read", "find", "outline", "expand", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual-diff", "export-test", "inspect", "status", "stop", "daemon", "help",
 ];
@@ -18,7 +18,7 @@ pub const DEV_TOOLS: &[&str] = &[
 
 /// What a command line may ask the daemon for.
 pub const TOOLS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click_at", "type", "select", "fill", "upload", "scroll", "tab", "handoff",
+    "open", "read", "find", "outline", "expand", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual_diff", "export_test", "inspect",
 ];
@@ -48,7 +48,8 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib select <id> <option>
   aib fill <id>=<text> ...        several fields at once; <id>:=<json> for true/false/lists (5:=true)
   aib upload <id> <file> ...
-  aib scroll [down|up|top|bottom] [screens]
+  aib press <key> [--id N]        press a key on the focused element (or on element N): Enter, Escape, Tab, ArrowDown, Control+a ...
+  aib scroll [down|up|top|bottom] [screens] [--id N]   --id: scroll the box element N is in (a terms text, a list), not the page
   aib tab list | switch <n> | close <n>
   aib handoff | resume            give the page to the user (login, verification), take it back
   aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
@@ -245,6 +246,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "read" => (READ, false),
         "expand" => (EXPAND, false),
         "click-at" => (CLICK_AT, false),
+        "press" | "scroll" => (CLICK_AT, false), // --id N
         "type" => (TYPE, true),
         "click" | "select" | "upload" | "inspect" => (NONE, true),
         "screenshot" => (SCREENSHOT, false),
@@ -474,6 +476,11 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
                 .collect();
             args["paths"] = json!(paths?);
             "upload"
+        }
+        "press" => {
+            let key = p.pos.first().ok_or_else(|| anyhow!("missing key. usage: aib press <key> [--id N]  (Enter, Escape, Tab, ArrowDown, Control+a ...)"))?;
+            args["key"] = json!(key);
+            "press"
         }
         "scroll" => {
             let (mut dir, mut amount) = (None, None);

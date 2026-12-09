@@ -42,6 +42,57 @@ pub(super) async fn wait_loaded(events: &mut Receiver<Event>, sid: &str, cap: Du
     }
 }
 
+/// fetch / XHR requests that have been sent and not answered yet, per tab and request id
+fn inflight() -> &'static std::sync::Mutex<std::collections::HashMap<(String, String), Instant>> {
+    static M: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<(String, String), Instant>>> = std::sync::OnceLock::new();
+    M.get_or_init(Default::default)
+}
+
+/// How long a request may be on its way and still hold up the reading of a page. A page whose data
+/// is still coming (a list fetched after load) is not worth reading yet; a long poll that never
+/// answers must not hold it up for ever.
+const YOUNG_REQUEST: Duration = Duration::from_millis(1500);
+
+/// Follow the page's own data requests on every tab, so `settle` knows when they are still out.
+pub(super) fn track_requests(cdp: &Cdp) {
+    inflight().lock().unwrap().clear();
+    let mut rx = cdp.subscribe();
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(e) => {
+                    let sid = e.session_id.clone().unwrap_or_default();
+                    match e.method.as_str() {
+                        "Network.requestWillBeSent" => {
+                            let Ok(v) = serde_json::from_str::<Value>(e.params.get()) else { continue };
+                            if matches!(v["type"].as_str(), Some("Fetch" | "XHR")) {
+                                if let Some(id) = v["requestId"].as_str() {
+                                    inflight().lock().unwrap().insert((sid, id.to_string()), Instant::now());
+                                }
+                            }
+                        }
+                        "Network.loadingFinished" | "Network.loadingFailed" => {
+                            if let Ok(v) = serde_json::from_str::<Value>(e.params.get()) {
+                                if let Some(id) = v["requestId"].as_str() {
+                                    inflight().lock().unwrap().remove(&(sid, id.to_string()));
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+}
+
+fn data_on_its_way(s: Option<&str>) -> bool {
+    let Some(s) = s else { return false };
+    inflight().lock().unwrap().iter().any(|((sid, _), t)| sid == s && t.elapsed() < YOUNG_REQUEST)
+}
+
 pub(super) async fn settle(cdp: &Cdp, s: Option<&str>) {
     let quiet_ms = quiet_ms();
     let end = Instant::now() + SETTLE_CAP;
@@ -58,10 +109,13 @@ pub(super) async fn settle(cdp: &Cdp, s: Option<&str>) {
             .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
             .and_then(|v| v["result"]["value"].as_f64())
             .unwrap_or(quiet_ms);
-        if quiet >= quiet_ms {
+        let out = data_on_its_way(s);
+        if quiet >= quiet_ms && !out {
             return;
         }
-        tokio::time::sleep(Duration::from_millis((quiet_ms - quiet).max(10.0) as u64)).await;
+        // when only a request is out, look again soon: its answer will change the page
+        let pause = if quiet >= quiet_ms { 40.0 } else { (quiet_ms - quiet).max(10.0) };
+        tokio::time::sleep(Duration::from_millis(pause as u64)).await;
     }
 }
 

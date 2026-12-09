@@ -143,6 +143,16 @@ impl<'a> Ctx<'a> {
     pub(super) fn walk_element_inner(&mut self, i: usize) {
         let name = self.name(i).to_ascii_lowercase();
         let name = name.as_str();
+        if name == "iframe" && self.first_child[i] >= 0 && self.shown(i) && self.bounds(i).is_some_and(|b| b.len() >= 4 && b[2] >= 40.0 && b[3] >= 24.0) {
+            // the frame's own document was grafted in: read it like the rest of the page, under a heading line
+            let title = self.attr(i, "title").map(str::trim).filter(|t| !t.is_empty()).map(|t| format!(" {t:?}")).unwrap_or_default();
+            self.flush();
+            self.put(&format!("-- iframe{title} --"));
+            self.flush();
+            self.walk_children(i);
+            self.flush();
+            return;
+        }
         if matches!(name, "iframe" | "canvas" | "object" | "embed") {
             self.embedded(i, name);
             return;
@@ -151,6 +161,19 @@ impl<'a> Ctx<'a> {
             return;
         }
         let laid_out = self.has_layout(i);
+
+        // a box with its own scrollbar (terms text, list, grid): give it an id so `scroll id=N` can
+        // move it; the page's own scrolling is not named
+        if laid_out && self.in_editable == 0 && self.scroll_boxes < 6 && !matches!(name, "html" | "body" | "textarea" | "select" | "input") {
+            if let Some((more, shown)) = self.scroll_box(i).filter(|&(_, shown)| shown <= 600.0) {
+                let label = self.attr(i, "aria-label").or_else(|| self.attr(i, "title")).map(str::trim).filter(|l| !l.is_empty()).map(|l| format!(" {l:?}")).unwrap_or_default();
+                let id = self.add_element(i, "scrollbox", label.trim());
+                self.scroll_boxes += 1;
+                self.flush();
+                self.put(&format!("[{id} scrollbox{label}: scrolls inside, {} px of content in a {} px window; scroll id={id}]", (more + shown).round() as i64, shown.round() as i64));
+                self.flush();
+            }
+        }
 
         // ---- upload areas (a hidden file input dressed up as an area, or a drop target) ----
         if let Some(&input) = self.upload_zone.get(&i) {
@@ -226,7 +249,21 @@ impl<'a> Ctx<'a> {
                     }
                 }
                 "button" => {
+                    // a <button role="switch"> (component libraries) is a toggle with an on/off state
+                    let brole = self.attr(i, "role").unwrap_or("");
+                    if matches!(brole, "switch" | "checkbox" | "radio" | "menuitemcheckbox" | "menuitemradio") {
+                        self.emit_widget(i, brole, "", false);
+                        return;
+                    }
                     let mut label = self.label_of(i, MAX_LABEL, false).unwrap_or_default();
+                    // a symbol or a bare number as the visible text ("‹", "×", "12") says little: the
+                    // accessible name ("Previous month", "Remove Warehousing", "12 March 2015") does
+                    if let Some(a) = self.attr(i, "aria-label").map(str::trim).filter(|a| !a.is_empty()) {
+                        let l = label.trim();
+                        if !l.is_empty() && l != a && (!l.chars().any(char::is_alphabetic) || l.chars().count() <= 2) {
+                            label = a.to_string();
+                        }
+                    }
                     if is_count(&label) {
                         if let Some(l) = self.number_label(i as i64) {
                             label = format!("{label} {l}");
@@ -240,7 +277,15 @@ impl<'a> Ctx<'a> {
                     if icon {
                         self.set_note(id, i);
                     }
-                    self.put(&format!(" [{id} button: {label}] "));
+                    // what a person sees on it: selected tab, pressed toggle, open menu, current step, disabled
+                    let is = |k: &str| self.attr(i, k) == Some("true");
+                    let mut state = String::new();
+                    if is("aria-selected") { state += " (selected)" }
+                    if is("aria-pressed") { state += " (pressed)" }
+                    if is("aria-expanded") { state += " (open)" }
+                    if matches!(self.attr(i, "aria-current"), Some("true" | "page" | "step" | "location")) { state += " (current)" }
+                    let flags = if self.attr(i, "disabled").is_some() || is("aria-disabled") { " disabled" } else { "" };
+                    self.put(&format!(" [{id} button{flags}: {label}{state}] "));
                     return;
                 }
                 "input" => {

@@ -69,6 +69,32 @@ impl Session {
         Ok(serde_json::from_str(r.get())?)
     }
 
+    /// The elements that match `selector` inside open shadow roots (backend node ids), optionally
+    /// only those inside a match of `within` (a host's light-DOM parents count too).
+    async fn in_shadow_roots(&self, selector: &str, within: Option<&str>) -> Vec<i64> {
+        const JS: &str = "((sel,within)=>{const out=[],seen=new Set(),roots=[];\
+const find=r=>{for(const e of r.querySelectorAll('*')){if(e.shadowRoot){roots.push(e.shadowRoot);find(e.shadowRoot)}}};find(document);\
+const inScope=e=>{if(!within)return true;for(let n=e;n;n=n.parentNode||n.host){if(n.nodeType===1&&n.matches(within))return true}return false};\
+for(const r of roots){let l;try{l=r.querySelectorAll(sel)}catch(e){continue}for(const e of l){if(!seen.has(e)&&inScope(e)){seen.add(e);out.push(e)}}}return out})";
+        let expr = format!("{JS}({},{})", json!(selector), json!(within));
+        let Ok(r) = self.dom("Runtime.evaluate", json!({"expression": expr, "returnByValue": false})).await else { return vec![] };
+        let Some(arr) = r["result"]["objectId"].as_str() else { return vec![] };
+        let Ok(props) = self.dom("Runtime.getProperties", json!({"objectId": arr, "ownProperties": true})).await else { return vec![] };
+        let mut out = Vec::new();
+        for p in props["result"].as_array().into_iter().flatten() {
+            let (Some(name), Some(oid)) = (p["name"].as_str(), p["value"]["objectId"].as_str()) else { continue };
+            if name.parse::<usize>().is_err() {
+                continue;
+            }
+            if let Ok(d) = self.dom("DOM.describeNode", json!({"objectId": oid})).await {
+                if let Some(b) = d["node"]["backendNodeId"].as_i64() {
+                    out.push(b);
+                }
+            }
+        }
+        out
+    }
+
     /// Nodes matching a CSS selector, as the elements of the page they stand for (document order).
     /// With `within`, only those inside an element that matches that selector.
     async fn by_selector(&self, selector: &str, within: Option<&str>) -> Result<Vec<u32>> {
@@ -101,13 +127,18 @@ impl Session {
             }
         }
         let mut ids: Vec<u32> = Vec::new();
-        for n in nodes {
-            let Ok(d) = self.dom("DOM.describeNode", json!({"nodeId": n})).await else { continue };
+        // elements inside open shadow roots (component libraries) are not reached by a plain query
+        let mut cands: Vec<Value> = nodes.iter().map(|n| json!({"nodeId": n})).collect();
+        for b in self.in_shadow_roots(selector, within).await {
+            cands.push(json!({"backendNodeId": b}));
+        }
+        for n in cands {
+            let Ok(d) = self.dom("DOM.describeNode", n.clone()).await else { continue };
             let mut bid = d["node"]["backendNodeId"].as_i64();
             // not itself an element of the page: the interactive one it stands for
             if bid.is_none_or(|b| !self.elements.iter().any(|e| e.backend_node_id == b)) {
                 let best = async {
-                    let obj = self.dom("DOM.resolveNode", json!({"nodeId": n})).await.ok()?;
+                    let obj = self.dom("DOM.resolveNode", n.clone()).await.ok()?;
                     let oid = obj["object"]["objectId"].as_str()?.to_string();
                     let r = self
                         .dom("Runtime.callFunctionOn", json!({"objectId": oid, "functionDeclaration": BEST_JS}))

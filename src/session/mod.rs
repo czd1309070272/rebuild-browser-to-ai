@@ -127,6 +127,7 @@ impl Session {
         let browser = Browser::launch(mode, profile).await?;
         let cdp = &browser.cdp;
         let log = crate::dev::enabled().then(|| record::spawn(cdp));
+        wait::track_requests(cdp);
         let t = cdp.send("Target.createTarget", json!({"url": "about:blank"}), None).await?;
         let target_id = field(t.get(), "targetId")?;
         let sid = attach(cdp, &target_id).await?;

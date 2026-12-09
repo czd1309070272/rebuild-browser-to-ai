@@ -331,13 +331,13 @@ sign-ins and cookies from it are not kept",
     let mut click_note: Option<String> = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
     // options, suggestions, dialogs) when they land outside the part of the page shown
-    let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "select" | "fill" | "upload")
+    let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.elements.iter().map(|e| e.backend_node_id).collect())))
         .flatten();
 
     // the lines of the page as it was before an action: afterwards only what changed is returned
     // when the page stayed the same (a click that opens a menu does not need the whole page again)
-    let before_lines: Option<(String, Vec<String>)> = matches!(name, "click" | "click_at" | "type" | "select" | "fill" | "upload")
+    let before_lines: Option<(String, Vec<String>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.lines.clone())))
         .flatten();
 
@@ -438,8 +438,16 @@ sign-ins and cookies from it are not kept",
         }
         "scroll" => {
             let dir = args["direction"].as_str().unwrap_or("down");
-            s.scroll(dir, args["amount"].as_f64().unwrap_or(1.0)).await?;
-            scrolled = Some(s.viewport().await);
+            if let Some(id) = args["id"].as_u64() {
+                fill_note = Some(s.scroll_in(id as u32, dir, args["amount"].as_f64().unwrap_or(1.0)).await?);
+            } else {
+                s.scroll(dir, args["amount"].as_f64().unwrap_or(1.0)).await?;
+                scrolled = Some(s.viewport().await);
+            }
+        }
+        "press" => {
+            let key = string("key")?;
+            s.press_key(args["id"].as_u64().map(|v| v as u32), &key).await?;
         }
         "tab" => match args["action"].as_str().unwrap_or("") {
             "list" => return Ok(s.tab_list().await),
@@ -662,7 +670,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
         }
     }
     // dev mode: say what the page did meanwhile (errors, failed requests), so no one has to ask
-    if region.is_none() && matches!(name, "open" | "read" | "click" | "click_at" | "type" | "select" | "fill" | "upload" | "scroll" | "tab" | "resume" | "handoff") {
+    if region.is_none() && matches!(name, "open" | "read" | "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload" | "scroll" | "tab" | "resume" | "handoff") {
         if let Some(n) = click_note {
             out = format!("{out}\n\n{n}");
         }

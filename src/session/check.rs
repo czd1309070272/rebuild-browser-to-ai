@@ -55,9 +55,13 @@ const DIAG_JS: &str = r#"function(){
   const inView=r.right>0&&r.bottom>0&&r.left<vw&&r.top<vh;
   let covered=null;
   if(sized&&inView){
-    const top=document.elementFromPoint(cx,cy);
+    // look through shadow roots: elementFromPoint stops at the outermost host (<ui-button>)
+    let top=document.elementFromPoint(cx,cy);
+    for(let i=0;top&&top.shadowRoot&&i<10;i++){const inner=top.shadowRoot.elementFromPoint(cx,cy);if(!inner||inner===top)break;top=inner;}
+    // containment that also climbs out of shadow trees
+    const within=(a,b)=>{for(let n=b,i=0;n&&i<200;n=n.parentNode||n.host,i++){if(n===a)return true}return false};
     const lab=top&&top.closest&&top.closest('label');
-    const fine=!top||top===el||el.contains(top)||top.contains(el)||(lab&&lab.control===el);
+    const fine=!top||top===el||within(el,top)||within(top,el)||(lab&&lab.control===el);
     if(!fine) covered=desc(top);
   }
   return {what:desc(el),tag:el.tagName.toLowerCase(),rect:[Math.round(r.left),Math.round(r.top),Math.round(r.width),Math.round(r.height)],

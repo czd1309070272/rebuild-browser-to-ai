@@ -109,6 +109,21 @@ impl<'a> Tree<'a> {
         self.layout.bounds.get(li as usize).map(|b| b.as_slice())
     }
 
+    /// A box with its own scrollbar and more content than shows (a terms text, a list, a grid):
+    /// how much is hidden, in CSS px, and the visible height.
+    pub(super) fn scroll_box(&self, i: usize) -> Option<(f64, f64)> {
+        if !matches!(self.style(i, 4), "auto" | "scroll" | "overlay") {
+            return None;
+        }
+        let li = self.lay[i];
+        if li < 0 {
+            return None;
+        }
+        let (s, c) = (self.layout.scroll_rects.get(li as usize)?, self.layout.client_rects.get(li as usize)?);
+        let (sh, ch) = (*s.get(3)?, *c.get(3)?);
+        (ch >= 30.0 && sh > ch + 4.0).then_some((sh - ch, ch))
+    }
+
     pub(super) fn style(&self, i: usize, k: usize) -> &'a str {
         let li = self.lay[i];
         if li < 0 { return ""; }

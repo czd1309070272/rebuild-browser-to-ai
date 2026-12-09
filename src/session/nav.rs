@@ -37,6 +37,31 @@ impl Session {
         Ok(())
     }
 
+    /// Scroll the scrollable box that element `id` sits in (a terms text, a list, a grid), not the
+    /// page; the box's own scroll handlers run. Says where the box ended up.
+    pub async fn scroll_in(&mut self, id: u32, dir: &str, pages: f64) -> Result<String> {
+        if !matches!(dir, "down" | "up" | "top" | "bottom") {
+            bail!("direction must be down, up, top or bottom");
+        }
+        let bid = self.backend(id)?;
+        const JS: &str = "function(dir,pages){const sc=e=>/(auto|scroll|overlay)/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight+1;\
+let n=this;while(n&&n.nodeType===1&&!sc(n)){n=n.parentElement||(n.getRootNode&&n.getRootNode().host)||null}\
+if(!n||n.nodeType!==1||n===document.body||n===document.documentElement)return {found:false};\
+const h=n.clientHeight;if(dir==='top')n.scrollTop=0;else if(dir==='bottom')n.scrollTop=n.scrollHeight;else n.scrollTop+=(dir==='up'?-1:1)*h*0.9*pages;\
+const d=(n.tagName.toLowerCase()+(n.id?'#'+n.id:'')+(n.getAttribute('aria-label')?' \"'+n.getAttribute('aria-label')+'\"':''));\
+return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.clientHeight),what:d}}";
+        let r = self.call_on(bid, JS, json!([{"value": dir}, {"value": pages}])).await?;
+        if r["found"].as_bool() != Some(true) {
+            return Ok(format!("scroll: element {id} is not inside a scrollable box; use scroll without id for the page"));
+        }
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        settle(self.cdp(), self.s()).await;
+        self.sync_tabs().await;
+        let (top, max) = (r["top"].as_i64().unwrap_or(0), r["max"].as_i64().unwrap_or(0));
+        let at = if top >= max { "the end" } else if top == 0 { "the top" } else { "part way" };
+        Ok(format!("scrolled {} to {at} ({top} of {max} px)", r["what"].as_str().unwrap_or("the box")))
+    }
+
     /// (scrollTop, viewport height, document height) in CSS px.
     pub async fn viewport(&self) -> (f64, f64, f64) {
         let v = self
@@ -86,6 +111,7 @@ impl Session {
                 *coordinate /= scale;
             }
         }
+        snap.flatten_frames();
         let snapshot = t.elapsed();
         let t = Instant::now();
         // an element that is still on the page keeps its id (what a reply said stays true); only

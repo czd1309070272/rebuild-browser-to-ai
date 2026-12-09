@@ -100,11 +100,38 @@ pub struct IdMemory {
     url: String,
     by_node: HashMap<i64, u32>,
     next: u32,
+    /// every element of the last page: node, id, kind, label (to recognise one the page re-created)
+    all: Vec<(i64, u32, &'static str, String)>,
 }
 
 impl IdMemory {
     pub fn of(p: &Reformed) -> Self {
-        Self { url: p.url.clone(), by_node: p.elements.iter().map(|e| (e.backend_node_id, e.id)).collect(), next: p.next_id }
+        Self {
+            url: p.url.clone(),
+            by_node: p.elements.iter().map(|e| (e.backend_node_id, e.id)).collect(),
+            next: p.next_id,
+            all: p.elements.iter().map(|e| (e.backend_node_id, e.id, e.kind, e.label.clone())).collect(),
+        }
+    }
+
+    /// Elements the page threw away and made again (a form that renders itself from a template on
+    /// every change): for a kind and label whose every earlier element is gone, the new ones with
+    /// that kind and label take the old ids in order. Where some of that kind and label are still
+    /// there (one row of a list was deleted) nothing is guessed.
+    fn recreated(&self, present: &std::collections::HashSet<i64>) -> Vec<(u32, &'static str, String)> {
+        let mut groups: HashMap<(&'static str, &str), (usize, usize)> = HashMap::new();
+        for (node, _, kind, label) in &self.all {
+            let g = groups.entry((kind, label.as_str())).or_default();
+            g.0 += 1;
+            if !present.contains(node) {
+                g.1 += 1;
+            }
+        }
+        self.all
+            .iter()
+            .filter(|(node, _, kind, label)| !label.is_empty() && !present.contains(node) && groups.get(&(*kind, label.as_str())).is_some_and(|g| g.0 == g.1))
+            .map(|(_, id, kind, label)| (*id, *kind, label.clone()))
+            .collect()
     }
 }
 
@@ -153,6 +180,8 @@ struct Ctx<'a> {
     last_y: f64,
     /// hrefs of the last few links, to drop duplicate links to the same destination
     recent_hrefs: Vec<String>,
+    /// boxes with their own scrollbar named so far (capped: the page's own scroll is not one)
+    scroll_boxes: usize,
     cur: String,
     prefix: String,
     /// non-whitespace plain (non-link) chars on the current line; >0 means we're mid-sentence
@@ -164,6 +193,8 @@ struct Ctx<'a> {
     elements: Vec<Element>,
     /// ids the same page gave its elements last time (backend node -> id), and the ones given now
     prior_ids: HashMap<i64, u32>,
+    /// ids of elements that were re-created under the same kind and label (see IdMemory::recreated)
+    recreated: Vec<(u32, &'static str, String)>,
     used_ids: std::collections::HashSet<u32>,
     next_id: u32,
     /// element id attribute -> node
@@ -178,6 +209,8 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc, vision: bool, prior: Option<IdMemory>) -> Self {
+        let present: std::collections::HashSet<i64> = doc.nodes.backend_node_id.iter().copied().collect();
+        let recreated = prior.as_ref().map(|m| m.recreated(&present)).unwrap_or_default();
         let (prior_ids, next_id) = prior.map_or((HashMap::new(), 1), |m| (m.by_node, m.next.max(1)));
         let t = Tree::new(snap, doc);
         let n = t.n;
@@ -220,6 +253,7 @@ impl<'a> Ctx<'a> {
             cur_y: None,
             last_y: 0.0,
             recent_hrefs: Vec::new(),
+            scroll_boxes: 0,
             cur: String::new(),
             prefix: String::new(),
             plain: 0,
@@ -234,6 +268,7 @@ impl<'a> Ctx<'a> {
             regions: Vec::new(),
             elements: Vec::new(),
             prior_ids,
+            recreated,
             used_ids: Default::default(),
             next_id,
             ids: HashMap::new(),
