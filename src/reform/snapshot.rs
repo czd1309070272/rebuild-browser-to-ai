@@ -9,6 +9,12 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// A page whose changes the page-level mutation counter sees: one document, no shadow roots
+    /// (changes inside those are invisible to it).
+    pub fn plain(&self) -> bool {
+        self.documents.len() == 1 && self.documents[0].nodes.shadow_root_type.as_ref().is_none_or(|s| s.index.is_empty())
+    }
+
     /// Frames of the same process come as extra documents. Graft each one under its <iframe> node,
     /// so the page (an embedded form, a code widget) reads and acts as one tree.
     pub fn flatten_frames(&mut self) {
@@ -117,6 +123,9 @@ pub struct Nodes {
     /// for frame owners (<iframe>): the document that holds the frame's content
     #[serde(rename = "contentDocumentIndex", default)]
     pub content_document_index: Option<RareString>,
+    /// for shadow roots: open or closed
+    #[serde(rename = "shadowRootType", default)]
+    pub shadow_root_type: Option<RareString>,
 }
 
 #[derive(Deserialize, Default)]

@@ -1,8 +1,18 @@
 //! Scripts injected into the page. Plain strings: nothing here talks to CDP.
 
-pub(super) const QUIET_JS: &str = "window.__aibLast=performance.now();\
-new MutationObserver(()=>{window.__aibLast=performance.now()})\
-.observe(document,{subtree:true,childList:true,characterData:true});";
+pub(super) const QUIET_JS: &str = "window.__aibLast=performance.now();window.__aibMut=0;\
+new MutationObserver(rs=>{window.__aibMut++;for(const r of rs)if(r.type!=='attributes'){window.__aibLast=performance.now();break}})\
+.observe(document,{subtree:true,childList:true,characterData:true,attributes:true});
+
+";
+
+/// A short string that changes when the page does: address, number of mutations so far, scroll,
+/// window size, and what the form controls hold. null while the page is still loading.
+pub(super) const PROBE_JS: &str = "(()=>{if(document.readyState!=='complete')return null;\
+let h=5381;for(const e of document.querySelectorAll('input,textarea,select')){\
+const s=(e.type==='checkbox'||e.type==='radio')?(e.checked?'1':'0'):String(e.value);\
+for(let i=0;i<s.length&&i<200;i++)h=((h<<5)+h+s.charCodeAt(i))|0;h=((h<<5)+h+7)|0}\
+return [location.href,window.__aibMut||0,Math.round(scrollX),Math.round(scrollY),innerWidth,innerHeight,h].join('|')})()";
 
 /// How a field takes a value: "text" (typed), "picker" (date/time/colour/range: set the value),
 /// "file", or why it can't ("disabled", "readonly").

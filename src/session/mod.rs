@@ -79,6 +79,10 @@ pub struct Session {
     pub net_at: u64,
     /// dev mode: what `emulate` set (screen, scheme, network, place), kept for new tabs and restarts
     emu: Emu,
+    /// what the page looked like when `last` was taken (see `snapshot_if_changed`), and whether
+    /// that kind of page can be judged by it (no frames, no shadow roots)
+    snap_key: Option<String>,
+    snap_cacheable: bool,
 }
 
 /// Per-tab setup: domains, DOM-quiet tracker, and (headless only) speed-ups.
@@ -146,7 +150,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), ids_sid: String::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default() })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), ids_sid: String::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default(), snap_key: None, snap_cacheable: false })
     }
 
     // ---------- tabs ----------

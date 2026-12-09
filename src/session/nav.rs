@@ -109,7 +109,30 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
         Ok(())
     }
 
+    /// The page's "has it changed" string right now (None while loading, or when it cannot say).
+    async fn change_key(&self) -> Option<String> {
+        let v = self.eval(PROBE_JS).await.ok()?;
+        v.as_str().map(|s| format!("{}|{s}", self.sid))
+    }
+
+    /// `snapshot`, but when nothing has changed since the last one (same address, no mutation,
+    /// same scroll, window and form values; no frames or shadow roots; not a window a person is
+    /// using) the last one stands: a big page costs 100 to 200 ms to take again. Only for calls
+    /// that look and do not act.
+    pub async fn snapshot_if_changed(&mut self) -> Result<bool> {
+        if self.snap_cacheable && self.last.is_some() && self.mode != Mode::Visible {
+            if let (Some(k), Some(now)) = (self.snap_key.as_ref(), self.change_key().await) {
+                if *k == now {
+                    return Ok(true);
+                }
+            }
+        }
+        self.snapshot().await?;
+        Ok(false)
+    }
+
     pub async fn snapshot(&mut self) -> Result<Timings> {
+        let key = self.change_key().await; // before the capture: a change during it shows up next time
         let t = Instant::now();
         let (raw, scale) = tokio::join!(
             self.cdp().send(
@@ -126,6 +149,7 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
                 *coordinate /= scale;
             }
         }
+        let plain = snap.plain();
         snap.flatten_frames();
         let snapshot = t.elapsed();
         let t = Instant::now();
@@ -137,6 +161,8 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
         self.elements = page.elements.clone();
         self.ids_sid = self.sid.clone();
         self.last = Some(page);
+        self.snap_key = key;
+        self.snap_cacheable = plain;
         Ok(Timings { snapshot, reform })
     }
 

@@ -519,8 +519,13 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     let prev_keys: Option<std::collections::HashSet<String>> = (name == "scroll")
         .then(|| s.last.as_ref().map(|p| p.view_lines.iter().map(|l| content_key(l)).collect()))
         .flatten();
-    // every call looks at the page as it is now (ids stay stable), expand included
-    s.snapshot().await?;
+    // every call looks at the page as it is now (ids stay stable), expand included; a call that
+    // only looks reuses the last look when the page has not changed since
+    if matches!(name, "read" | "find" | "outline" | "expand") {
+        s.snapshot_if_changed().await?;
+    } else {
+        s.snapshot().await?;
+    }
     if cached {
         let page = s.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
         let head = format!("# {}\n{}", page.title, page.url);
