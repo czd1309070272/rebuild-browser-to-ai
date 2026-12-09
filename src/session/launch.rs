@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// Fields changed from their starting value (not passwords, files, hidden), scroll, sessionStorage.
+const CAPTURE_JS: &str = "(()=>{const f=[],cnt={};for(const e of document.querySelectorAll('input,textarea,select')){\
+const t=(e.type||e.tagName).toLowerCase();if(['password','file','hidden','submit','button','image','reset'].includes(t))continue;\
+const k=t+'|'+(e.name||e.id||e.getAttribute('aria-label')||e.placeholder||'');cnt[k]=(cnt[k]||0)+1;\
+let v,changed;if(t==='checkbox'||t==='radio'){v=e.checked;changed=e.checked!==e.defaultChecked}\
+else if(e.tagName==='SELECT'){v=e.multiple?[...e.selectedOptions].map(o=>o.value):e.value;changed=[...e.options].some(o=>o.selected!==o.defaultSelected)}\
+else{v=e.value;changed=e.value!==e.defaultValue}\
+if(changed)f.push({k,n:cnt[k],t,v,rv:t==='radio'?e.value:null})}\
+let ss={};try{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);ss[k]=sessionStorage.getItem(k)}}catch(e){}\
+return {url:location.href,sx:scrollX,sy:scrollY,fields:f,ss}})()";
+
+/// Put the captured fields back (matched by type, name and position) and the scroll position.
+const RESTORE_JS: &str = "function(st){const cnt={};const set=(e,v)=>{const p=e.tagName==='SELECT'?HTMLSelectElement.prototype:e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;\
+const d=Object.getOwnPropertyDescriptor(p,'value');d.set.call(e,v)};\
+for(const e of document.querySelectorAll('input,textarea,select')){const t=(e.type||e.tagName).toLowerCase();\
+const k=t+'|'+(e.name||e.id||e.getAttribute('aria-label')||e.placeholder||'');cnt[k]=(cnt[k]||0)+1;\
+const r=st.fields.find(f=>f.k===k&&f.n===cnt[k]);if(!r)continue;\
+if(t==='checkbox'||t==='radio'){if(t==='radio'&&r.rv!==e.value)continue;e.checked=r.v}\
+else if(e.tagName==='SELECT'){if(Array.isArray(r.v)){for(const o of e.options)o.selected=r.v.includes(o.value)}else set(e,r.v)}\
+else set(e,r.v);\
+e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}\
+scrollTo(st.sx||0,st.sy||0)}";
+
 impl Session {
     /// A window is on screen for a human step.
     pub fn is_headed(&self) -> bool {
@@ -27,8 +50,10 @@ impl Session {
     /// The human step is done: go back to the fast headless browser on the page the user ended
     /// on, or put the window back in the background if this site needs a real window.
     pub async fn resume_headless(mut self) -> Result<Session> {
-        let url = self.current_url().await.unwrap_or_default();
-        if self.mode == Mode::Visible && crate::sites::needs_window(&url) {
+        // The window the person worked in goes off screen and stays the AI's view: a new browser
+        // would load the page again and lose what they typed and the check they passed. The next
+        // `open` of an ordinary site goes back to the fast headless view by itself.
+        if self.mode == Mode::Visible {
             self.place_window(false).await;
             self.mode = Mode::Background;
             return Ok(self);
@@ -99,8 +124,22 @@ impl Session {
             .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
             .and_then(|v| v.get("cookies").cloned());
         let emu = self.emu.clone();
+        // what the person or the AI entered on this page, so the new browser can put it back
+        let state = self.capture_state().await;
         let profile = self.browser.close_keep().await;
         let mut s = Session::start(mode, Some(profile)).await?;
+        if let Some(st) = state.as_ref().filter(|st| st["url"].as_str() == Some(url.as_str())) {
+            // sessionStorage belongs to the tab: set it again before the page's own scripts run
+            if st["ss"].as_object().is_some_and(|o| !o.is_empty()) {
+                let origin = url.split_once("://").map(|(sc, r)| format!("{sc}://{}", r.split(['/', '?', '#']).next().unwrap_or(""))).unwrap_or_default();
+                let src = format!(
+                    "if(location.origin==={}){{const d={};for(const k in d)if(sessionStorage.getItem(k)===null)sessionStorage.setItem(k,d[k])}}",
+                    json!(origin),
+                    st["ss"]
+                );
+                let _ = s.cdp().send("Page.addScriptToEvaluateOnNewDocument", json!({"source": src}), s.s()).await;
+            }
+        }
         // what `emulate` set follows the page into the new browser (not into a window a human uses)
         if !emu.is_default() && mode != Mode::Visible {
             s.emu = emu;
@@ -124,8 +163,19 @@ impl Session {
         }
         if !url.is_empty() && url != "about:blank" {
             s.goto(&url).await?;
+            if let Some(st) = state.filter(|st| st["url"].as_str() == Some(url.as_str())) {
+                let _ = s.eval(&format!("({RESTORE_JS})({st})")).await;
+                settle(s.cdp(), s.s()).await;
+            }
         }
         Ok(s)
+    }
+
+    /// The fields the page shows with something other than their starting value, the scroll
+    /// position and sessionStorage: what a reload would lose. Passwords and files are left out.
+    pub(super) async fn capture_state(&self) -> Option<Value> {
+        let v = self.eval(CAPTURE_JS).await.ok()?;
+        v.is_object().then_some(v)
     }
 
     /// Forget one site: its cookies (the site and its subdomains) and what it stored in the
