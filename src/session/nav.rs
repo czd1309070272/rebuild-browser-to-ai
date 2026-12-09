@@ -5,6 +5,7 @@ use super::*;
 impl Session {
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
+        let before_top = self.viewport().await.0;
         match dir {
             "top" => {
                 self.eval("window.scrollTo(0,0)").await?;
@@ -30,8 +31,22 @@ impl Session {
             }
             _ => bail!("direction must be down, up, top or bottom"),
         }
-        // let scroll handlers fire and any lazy content start loading, then wait for it to land
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // let scroll handlers fire and any lazy content start loading (observers, debounced
+        // handlers, a slow answer), then wait for it to land. A scroll that moved nothing (already
+        // at the end) triggers nothing: no waiting.
+        let after = self.viewport().await.0;
+        // (a wheel over a box with its own scrollbar moves that box, not the page)
+        let in_box = self
+            .eval("(()=>{let e=document.elementFromPoint(innerWidth/2,innerHeight/2);while(e&&e!==document.documentElement&&e!==document.body){const s=getComputedStyle(e);if(/(auto|scroll|overlay)/.test(s.overflowY)&&e.scrollHeight>e.clientHeight+1)return true;e=e.parentElement}return false})()")
+            .await
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        if (after - before_top).abs() >= 1.0 || in_box {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        }
         settle(self.cdp(), self.s()).await;
         self.sync_tabs().await;
         Ok(())

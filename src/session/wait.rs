@@ -224,6 +224,13 @@ impl Session {
     /// After an action: give a navigation a short grace period to show up, let the DOM go
     /// quiet, and if a navigation started wait for it to load and settle too.
     pub(super) async fn after_action(&mut self, ev: &mut Receiver<Event>) {
+        self.after_action_grace(ev, 100).await;
+    }
+
+    /// `grace_ms`: how long to wait for the action to start a navigation or a request. Actions that
+    /// cannot navigate (typing without Enter, a checkbox) need only a moment; a click on a link or
+    /// a button, or Enter in a field, may submit a form a few ms later.
+    pub(super) async fn after_action_grace(&mut self, ev: &mut Receiver<Event>, grace_ms: u64) {
         let mut nav = Nav::default();
         // only the page's own site counts as "content still loading" (not analytics, ads, beacons)
         nav.site = self
@@ -233,7 +240,7 @@ impl Session {
             .and_then(|v| v.as_str().map(site_of))
             .unwrap_or_default();
         // grace: form submits / handlers can take a few ms to request navigation
-        let grace_end = Instant::now() + Duration::from_millis(100);
+        let grace_end = Instant::now() + Duration::from_millis(grace_ms);
         loop {
             let left = grace_end.saturating_duration_since(Instant::now());
             match timeout(left, ev.recv()).await {
@@ -292,7 +299,12 @@ impl Nav {
                 self.loaded = false;
             }
             "Page.loadEventFired" => self.loaded = true,
-            "Page.navigatedWithinDocument" => self.soft_nav = true,
+            // a route change of a single-page app (history.pushState) starts loading, then reports
+            // a same-document navigation, and never fires a load event: that report is its end
+            "Page.navigatedWithinDocument" => {
+                self.soft_nav = true;
+                self.loaded = true;
+            }
             "Network.requestWillBeSent" => {
                 if let Ok(v) = serde_json::from_str::<Value>(e.params.get()) {
                     let host = v["request"]["url"].as_str().and_then(|u| u.split("//").nth(1)).and_then(|r| r.split(['/', ':', '?']).next()).unwrap_or("");

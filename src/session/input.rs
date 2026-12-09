@@ -108,7 +108,9 @@ impl Session {
         let bid = self.backend(id)?;
         let mut ev = self.cdp().subscribe();
         self.do_click(bid).await?;
-        self.after_action(&mut ev).await;
+        // a checkbox, radio or switch toggles; it does not navigate
+        let grace = if self.elements.iter().any(|e| e.id == id && e.kind == "toggle") { 40 } else { 100 };
+        self.after_action_grace(&mut ev, grace).await;
         Ok(())
     }
 
@@ -207,7 +209,8 @@ impl Session {
                     .await?;
             }
         }
-        self.after_action(&mut ev).await;
+        // Enter may submit a form; plain typing cannot navigate
+        self.after_action_grace(&mut ev, if submit { 100 } else { 30 }).await;
         Ok(())
     }
 
@@ -303,7 +306,7 @@ impl Session {
         let bid = self.backend(id)?;
         let mut ev = self.cdp().subscribe();
         self.do_select(id, bid, value).await?;
-        self.after_action(&mut ev).await;
+        self.after_action_grace(&mut ev, 50).await; // (a few sites go to another page when an option is chosen)
         Ok(())
     }
 
@@ -411,7 +414,7 @@ impl Session {
                 errors.push(format!("{id}: {e}"));
             }
         }
-        self.after_action(&mut ev).await;
+        self.after_action_grace(&mut ev, 40).await; // nothing is submitted
         Ok(errors)
     }
 
