@@ -389,6 +389,13 @@ sign-ins and cookies from it are not kept",
                 _ => dev::visual_diff(s, args).await,
             };
         }
+        "media" => {
+            if s.last.is_none() {
+                return Err(anyhow!("no page loaded; call open first"));
+            }
+            s.wait_idle().await; // lazy content has landed
+            return s.media(args).await;
+        }
         "export_test" => {
             if !crate::dev::enabled() {
                 return Err(anyhow!("export_test is not available here: it needs development mode (AIB_DEV=1)"));

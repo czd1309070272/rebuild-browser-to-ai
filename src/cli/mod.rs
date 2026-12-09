@@ -343,7 +343,7 @@ async fn reply(wr: &mut tokio::net::tcp::OwnedWriteHalf, v: Value) {
 
 /// Tools that read or write files relative to the folder the command was given in.
 fn uses_cwd(tool: &str) -> bool {
-    matches!(tool, "export_test" | "visual_diff")
+    matches!(tool, "export_test" | "visual_diff" | "media")
 }
 
 /// One connection, one request. True when the daemon should stop.

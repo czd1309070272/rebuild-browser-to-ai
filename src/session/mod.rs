@@ -16,6 +16,7 @@ mod input;
 mod js;
 mod launch;
 mod locator;
+mod media;
 mod nav;
 pub mod record;
 mod shot;

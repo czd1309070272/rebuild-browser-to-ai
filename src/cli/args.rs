@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const COMMANDS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
+    "resume", "screenshot", "media", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual-diff", "export-test", "inspect", "status", "stop", "daemon", "help",
 ];
 
@@ -19,7 +19,7 @@ pub const DEV_TOOLS: &[&str] = &[
 /// What a command line may ask the daemon for.
 pub const TOOLS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
+    "resume", "screenshot", "media", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual_diff", "export_test", "inspect",
 ];
 
@@ -53,6 +53,8 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib tab list | switch <n> | close <n>
   aib handoff | resume            give the page to the user (login, verification), take it back
   aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
+  aib media [--kind image|video|audio|track] [--contains T] [--limit N]   the page's pictures, videos, sounds with addresses
+  aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [...]          write them into a folder (only when asked to)
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
   aib status | aib stop [--all]   running sessions; close a session's browser
 
@@ -226,6 +228,14 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("reset", "reset", On),
         o("geolocation", "", Str), // LAT,LON[,ACCURACY] or off: read by hand
     ];
+    static MEDIA: &[Opt] = &[
+        o("kind", "kind", Str),
+        o("contains", "contains", Str),
+        o("limit", "limit", Int),
+        o("save-to", "save_to", Str),
+        o("pick", "pick", Str),
+        o("max-mb", "max_mb", Num),
+    ];
     static STORAGE: &[Opt] = &[o("kind", "kind", Str), o("contains", "contains", Str), o("reveal", "reveal", On)];
     static VISUAL_DIFF: &[Opt] = &[
         o("save", "", On), // becomes action=save
@@ -258,6 +268,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "evaluate" => (EVALUATE, false),
         "emulate" => (EMULATE, false),
         "storage" => (STORAGE, false),
+        "media" => (MEDIA, false),
         "visual-diff" => (VISUAL_DIFF, false),
         "export-test" => (EXPORT, false),
         "fill" => (FILL, false),
@@ -573,6 +584,7 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
             "emulate"
         }
         "storage" => "storage",
+        "media" => "media",
         "perf" => "perf",
         "a11y" => "a11y",
         "visual-diff" => {
@@ -671,6 +683,10 @@ mod tests {
         assert_eq!(b("emulate", &["--geolocation", "off"]).1["geolocation"], json!({"off": true}));
         assert!(build("emulate", &p("emulate", &["--geolocation", "x"])).is_err());
         assert_eq!(b("storage", &["--kind", "cookies", "--reveal"]), ("storage", json!({"kind": "cookies", "reveal": true})));
+        assert_eq!(
+            b("media", &["--kind", "image", "--save-to", "out/pics", "--pick", "1,3-5", "--max-mb", "2.5", "--limit", "10"]),
+            ("media", json!({"kind": "image", "save_to": "out/pics", "pick": "1,3-5", "max_mb": 2.5, "limit": 10}))
+        );
         assert_eq!(b("perf", &[]), ("perf", json!({})));
         assert_eq!(b("visual-diff", &["home", "--save", "--full-page", "--threshold", "10"]), ("visual_diff", json!({"name": "home", "action": "save", "full_page": true, "threshold": 10})));
         assert_eq!(
@@ -713,7 +729,7 @@ mod tests {
             ("click-at", vec!["1", "2"]), ("type", vec!["1", "t"]), ("select", vec!["1", "o"]), ("fill", vec!["1=a"]), ("upload", vec!["1", "f"]),
             ("scroll", vec![]), ("tab", vec!["list"]), ("handoff", vec![]), ("resume", vec![]), ("screenshot", vec![]),
             ("console", vec![]), ("network", vec![]), ("check", vec![]), ("wait-for", vec!["--network-idle"]), ("steps", vec!["[]"]),
-            ("evaluate", vec!["1"]), ("emulate", vec![]), ("storage", vec![]), ("perf", vec![]), ("a11y", vec![]),
+            ("evaluate", vec!["1"]), ("emulate", vec![]), ("storage", vec![]), ("media", vec![]), ("perf", vec![]), ("a11y", vec![]),
             ("visual-diff", vec!["n"]), ("export-test", vec![]), ("inspect", vec!["1"])]
         {
             let (tool, _) = build(cmd, &p(cmd, &a)).unwrap();

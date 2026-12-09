@@ -157,6 +157,15 @@ impl<'a> Ctx<'a> {
             self.embedded(i, name);
             return;
         }
+        // a player is not text: say it is there and where its address can be had
+        if matches!(name, "video" | "audio") && self.shown(i) {
+            let b = self.bounds(i).filter(|b| b.len() >= 4);
+            let size = b.filter(|_| name == "video").map(|b| format!(" {}x{}", b[2] as i64, b[3] as i64)).unwrap_or_default();
+            self.flush();
+            self.put(&format!("[{name}{size}: media lists its address]"));
+            self.flush();
+            return;
+        }
         if is_skipped(name) || self.hidden_subtree(i) {
             return;
         }

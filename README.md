@@ -178,6 +178,8 @@ aib tab list | switch <n> | close <n>
 aib handoff | resume            把页面交给用户（登录、验证），再收回
 aib screenshot [id] [--grid] [--no-marks]   存成文件并打印路径（需要 AIB_VISION=1）
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
+aib media [--kind image|video|audio|track] [--contains 文字] [--limit N]    列出页面的图片、视频、音频（编号、尺寸、时长、alt、地址）
+aib media --save-to <文件夹> [--pick 1,3-5] [--max-mb N]                     把它们存成文件（用户要文件时才存）
 aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏览器
 ```
 
@@ -189,6 +191,15 @@ aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏
 - **自动退出。** 超过 `AIB_DAEMON_IDLE` 秒（默认 1800）没有命令，后台进程会关掉浏览器并退出；`aib stop` 随时关闭。
 - **环境变量只在拉起时生效。** `AIB_VISION`、`AIB_HEADED` 等由第一条命令的环境决定；要改就 `aib stop` 后重来。
 - **配置目录是独占的。** MCP 服务、`aib login`、命令行后台进程谁先占用，其余的会改用临时目录（回复里会说明）。要登录时先 `aib stop`。
+
+### 图片、视频、音频（`media`）
+
+文本视图里图片只有 alt，播放器只显示 `[video 320x180: media lists its address]`。要它们的地址或文件，用 `media`（MCP 里是同名工具，不需要开发模式，也不需要 `AIB_VISION`）：
+
+- **列出：** 懒加载图片（`data-src`、`srcset`）、`<picture>`、视频和音频的各个来源、视频封面、字幕轨、指向媒体文件的链接、较大的 CSS 背景图、页面的分享图（`og:image`）。1 到 3 像素的追踪图不列出。每项带编号，`--kind`、`--contains` 过滤。
+- **保存：** `--save-to 文件夹`（相对当前目录，不能向上、不能是隐藏目录）。文件由浏览器取，带这个页面自己的 cookie，所以需要登录才能看的图也取得到。`--pick` 按编号选（编号对应用相同的 `--kind`、`--contains` 列出的那份清单），`--max-mb` 限大小（默认 25，最大 500）。`data:` 地址也能存。
+- **取不到的：** `blob:` 流（页面自己拼出来的）和 `.m3u8` / `.mpd` 播放列表（由很多小片段组成）。这些会列出来并标明，保存时跳过。
+- **限制：** 不带页面的 Referer，限制外链的图片站可能返回 403；不识别图里的字。
 
 ### 开发模式命令
 
