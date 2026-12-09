@@ -11,7 +11,8 @@ else if(e.tagName==='SELECT'){v=e.multiple?[...e.selectedOptions].map(o=>o.value
 else{v=e.value;changed=e.value!==e.defaultValue}\
 if(changed)f.push({k,n:cnt[k],t,v,rv:t==='radio'?e.value:null})}\
 let ss={};try{for(let i=0;i<sessionStorage.length;i++){const k=sessionStorage.key(i);ss[k]=sessionStorage.getItem(k)}}catch(e){}\
-return {url:location.href,sx:scrollX,sy:scrollY,fields:f,ss}})()";
+const ce=[...document.querySelectorAll('[contenteditable=\"\"],[contenteditable=true]')].map((e,i)=>({i,k:e.id||e.getAttribute('aria-label')||'',h:e.innerHTML.slice(0,200000)})).filter(x=>x.h&&x.h.replace(/<br\\/?>/g,'').trim());\
+return {url:location.href,sx:scrollX,sy:scrollY,fields:f,ce,ss}})()";
 
 /// Put the captured fields back (matched by type, name and position) and the scroll position.
 const RESTORE_JS: &str = "function(st){const cnt={};const set=(e,v)=>{const p=e.tagName==='SELECT'?HTMLSelectElement.prototype:e.tagName==='TEXTAREA'?HTMLTextAreaElement.prototype:HTMLInputElement.prototype;\
@@ -23,6 +24,9 @@ if(t==='checkbox'||t==='radio'){if(t==='radio'&&r.rv!==e.value)continue;e.checke
 else if(e.tagName==='SELECT'){if(Array.isArray(r.v)){for(const o of e.options)o.selected=r.v.includes(o.value)}else set(e,r.v)}\
 else set(e,r.v);\
 e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}\
+const eds=[...document.querySelectorAll('[contenteditable=\"\"],[contenteditable=true]')];\
+for(const r of st.ce||[]){const e=eds[r.i];if(!e||(r.k&&(e.id||e.getAttribute('aria-label')||'')!==r.k))continue;\
+if(e.innerHTML.replace(/<br\\/?>/g,'').trim())continue;e.innerHTML=r.h;e.dispatchEvent(new InputEvent('input',{bubbles:true}))}\
 scrollTo(st.sx||0,st.sy||0)}";
 
 impl Session {

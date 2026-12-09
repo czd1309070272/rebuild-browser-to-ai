@@ -21,6 +21,11 @@ impl<'a> Ctx<'a> {
         ];
         const WIDGET: &[&str] = &["recaptcha", "hcaptcha", "h-captcha", "turnstile", "geetest", "px-captcha", "captcha-container"];
 
+        // A page on the developer's own machine or network is a page they are building or testing,
+        // not a gate in front of a site: a captcha form or a "verify" page there is the product.
+        if crate::dev::dev_host(crate::dev::url_host(url)) {
+            return None;
+        }
         let head = format!("{} {}", title, url).to_lowercase();
         if let Some(k) = STRONG.iter().find(|k| head.contains(*k)) {
             return Some(format!("title/url matches {k:?}"));
