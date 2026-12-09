@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Above this many elements the DOM rectangles are left out of the snapshot (about 6 000 elements
+/// is a long article).
+const BIG_PAGE_ELEMENTS: usize = 6_000;
+/// Above this many elements the page is not taken apart at all (its text is shown instead): the
+/// snapshot would take seconds and tens of MB, and no one reads a page of this kind element by element.
+const MAX_ELEMENTS: usize = 150_000;
+
 impl Session {
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
@@ -131,13 +138,67 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
         Ok(false)
     }
 
+    /// After an action on a big page (tens of thousands of nodes: a second or more to take apart
+    /// again): if nothing on the page changed but the values of its form controls (same address,
+    /// same mutation count, same scroll and window), keep the last look and say so. A small page, a
+    /// page that did change, frames, shadow roots and a window a person uses all get the full
+    /// snapshot. Returns the node count when the snapshot was skipped.
+    pub async fn snapshot_after_action(&mut self) -> Result<Option<usize>> {
+        const BIG_NODES: usize = 20_000;
+        if self.snap_cacheable && self.mode != Mode::Visible {
+            if let (Some(k), Some(p)) = (self.snap_key.as_ref(), self.last.as_ref()) {
+                if p.node_count > BIG_NODES {
+                    if let Some(now) = self.change_key().await {
+                        // everything but the trailing hash of the form values
+                        if k.rsplit_once('|').map(|x| x.0) == now.rsplit_once('|').map(|x| x.0) {
+                            return Ok(Some(p.node_count));
+                        }
+                    }
+                }
+            }
+        }
+        self.snapshot().await?;
+        Ok(None)
+    }
+
+    /// A page with more elements than anything useful has: take its text and nothing else.
+    async fn snapshot_text_only(&mut self, n_elements: usize) -> Result<Timings> {
+        let t = Instant::now();
+        let v = self
+            .eval("({url:location.href,title:document.title,text:document.body?document.body.innerText.slice(0,400000):''})")
+            .await?;
+        let next = self.last.as_ref().map_or(1, |p| p.next_id);
+        let page = reform::Reformed::text_only(
+            v["title"].as_str().unwrap_or("").to_string(),
+            v["url"].as_str().unwrap_or("").to_string(),
+            v["text"].as_str().unwrap_or(""),
+            n_elements,
+            next,
+        );
+        self.elements = Vec::new();
+        self.ids_sid = self.sid.clone();
+        self.last = Some(page);
+        self.snap_key = None;
+        self.snap_cacheable = false;
+        Ok(Timings { snapshot: t.elapsed(), reform: Duration::ZERO })
+    }
+
     pub async fn snapshot(&mut self) -> Result<Timings> {
         let key = self.change_key().await; // before the capture: a change during it shows up next time
+        // How big is the page? The browser's cost and the size of what it sends grow with the number
+        // of nodes: 2 ms for a form, 150 ms at 2 000 elements... about a second at 80 000.
+        let n_elements = self.eval("document.getElementsByTagName('*').length").await.ok().and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+        if n_elements > MAX_ELEMENTS {
+            return self.snapshot_text_only(n_elements).await;
+        }
         let t = Instant::now();
+        // The element rectangles (offset / client / scroll sizes) cost about 40% of the capture and
+        // only serve to mark boxes that scroll inside the page: big pages go without them.
+        let rects = n_elements <= BIG_PAGE_ELEMENTS;
         let (raw, scale) = tokio::join!(
             self.cdp().send(
                 "DOMSnapshot.captureSnapshot",
-                json!({"computedStyles": reform::STYLES, "includeDOMRects": true}),
+                json!({"computedStyles": reform::STYLES, "includeDOMRects": rects}),
                 self.s(),
             ),
             self.eval("window.devicePixelRatio"),

@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{broadcast, mpsc, oneshot};
-use tokio_tungstenite::{connect_async, tungstenite::Message};
+use tokio_tungstenite::tungstenite::Message;
 
 
 pub(super) type Reply = Result<Box<RawValue>, String>;
@@ -60,7 +60,12 @@ impl Cdp {
     }
 
     pub async fn connect(ws_url: &str) -> Result<Self> {
-        let (ws, _) = connect_async(ws_url).await.context("ws connect")?;
+        // A big page's DOM snapshot is tens of MB in one message; the library's default (64 MB per
+        // message, 16 MB per frame) closes the connection on it. The browser is our own child
+        // process, so there is nothing to defend against; huge pages are cut by a node ceiling
+        // (see session::nav) before they get to a size that hurts.
+        let cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
+        let (ws, _) = tokio_tungstenite::connect_async_with_config(ws_url, Some(cfg), false).await.context("ws connect")?;
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         let pending: Pending = Arc::default();

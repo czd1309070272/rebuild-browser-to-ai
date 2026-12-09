@@ -78,6 +78,39 @@ pub struct Reformed {
     pub node_count: usize,
 }
 
+impl Reformed {
+    /// A page too big to take apart: its text only, as lines, with a first line that says so. No
+    /// elements (so nothing to click by number); scrolling, finding and reading still work.
+    pub fn text_only(title: String, url: String, text: &str, elements_on_page: usize, next_id: u32) -> Self {
+        let note = format!(
+            "[this page has {elements_on_page} elements, too many to take apart: only its text is shown, without element numbers. To act on something, open a smaller page (one page of the list, a filter, a detail view)]"
+        );
+        let mut lines: Vec<String> = vec![note];
+        lines.extend(text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).map(str::to_string));
+        let n = lines.len();
+        let y: Vec<f64> = (0..n).map(|i| i as f64 * 22.0).collect();
+        Reformed {
+            title,
+            url,
+            text: lines.join("\n"),
+            line_y: y.clone(),
+            view_lines: lines.clone(),
+            view_y: y.clone(),
+            view_fixed: vec![false; n],
+            view_y2: y.iter().map(|v| v + 20.0).collect(),
+            view_serial: (0..n).collect(),
+            lines,
+            hidden_in: HashMap::new(),
+            regions: Vec::new(),
+            challenge: None,
+            has_password: false,
+            elements: Vec::new(),
+            next_id,
+            node_count: elements_on_page,
+        }
+    }
+}
+
 const MAX_LABEL: usize = 120;
 const MAX_HREF: usize = 60;
 const MAX_CLICK_LABEL: usize = 80;

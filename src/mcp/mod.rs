@@ -523,6 +523,16 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     // only looks reuses the last look when the page has not changed since
     if matches!(name, "read" | "find" | "outline" | "expand") {
         s.snapshot_if_changed().await?;
+    } else if matches!(name, "click" | "type" | "select" | "fill" | "upload" | "press") {
+        if let Some(nodes) = s.snapshot_after_action().await? {
+            let note = format!(
+                "this page is big ({nodes} nodes) and nothing on it changed except what is typed or chosen in its fields, so it was not read again; read shows the field values"
+            );
+            fill_note = Some(match fill_note.take() {
+                Some(f) => format!("{f}; {note}"),
+                None => note,
+            });
+        }
     } else {
         s.snapshot().await?;
     }
