@@ -326,7 +326,7 @@ sign-ins and cookies from it are not kept",
     let mut region: Option<u32> = None;
     let mut scrolled: Option<(f64, f64, f64)> = None; // (top, height, doc height) after a scroll
     let mut section: Option<usize> = None;
-    let cached = matches!(name, "find" | "outline"); // served from the last snapshot
+    let cached = matches!(name, "find" | "outline"); // answered from the page's text, no picture of the whole page
     let mut fill_note: Option<String> = None;
     let mut click_note: Option<String> = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
@@ -349,7 +349,10 @@ sign-ins and cookies from it are not kept",
             section = args["section"].as_u64().map(|v| v as usize);
             s.wait_idle().await; // a human may have just changed the page
         }
-        "handoff" | "resume" | "find" | "outline" => {}
+        // a page that fills itself in after loading (fetch, framework render) must not be searched
+        // as it was when open returned
+        "find" | "outline" => s.wait_idle().await,
+        "handoff" | "resume" => {}
         "console" | "network" => {
             if !crate::dev::enabled() {
                 return Err(anyhow!("{name} is not available here: it needs development mode (AIB_DEV=1)"));
@@ -499,8 +502,8 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     let prev_keys: Option<std::collections::HashSet<String>> = (name == "scroll")
         .then(|| s.last.as_ref().map(|p| p.view_lines.iter().map(|l| content_key(l)).collect()))
         .flatten();
-    // expand is served from the last snapshot; everything else re-snapshots (ids refresh)
-    if region.is_none() && !cached {
+    // expand is served from the last snapshot; everything else re-snapshots (ids stay stable)
+    if region.is_none() {
         s.snapshot().await?;
     }
     if cached {
