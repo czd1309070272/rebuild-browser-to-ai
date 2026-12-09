@@ -54,7 +54,8 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib handoff | resume            give the page to the user (login, verification), take it back
   aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
   aib media [--kind image|video|audio|track] [--contains T] [--limit N]   the page's pictures, videos, sounds with addresses
-  aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [...]          write them into a folder (only when asked to)
+  aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [--size large|shown]   write them into a folder (only when asked to);
+                                  a thumbnail whose big picture the page names is saved as the big one unless --size shown
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
   aib status | aib stop [--all]   running sessions; close a session's browser
 
@@ -235,6 +236,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("save-to", "save_to", Str),
         o("pick", "pick", Str),
         o("max-mb", "max_mb", Num),
+        o("size", "size", Str),
     ];
     static STORAGE: &[Opt] = &[o("kind", "kind", Str), o("contains", "contains", Str), o("reveal", "reveal", On)];
     static VISUAL_DIFF: &[Opt] = &[
@@ -684,8 +686,8 @@ mod tests {
         assert!(build("emulate", &p("emulate", &["--geolocation", "x"])).is_err());
         assert_eq!(b("storage", &["--kind", "cookies", "--reveal"]), ("storage", json!({"kind": "cookies", "reveal": true})));
         assert_eq!(
-            b("media", &["--kind", "image", "--save-to", "out/pics", "--pick", "1,3-5", "--max-mb", "2.5", "--limit", "10"]),
-            ("media", json!({"kind": "image", "save_to": "out/pics", "pick": "1,3-5", "max_mb": 2.5, "limit": 10}))
+            b("media", &["--kind", "image", "--save-to", "out/pics", "--pick", "1,3-5", "--max-mb", "2.5", "--limit", "10", "--size", "shown"]),
+            ("media", json!({"kind": "image", "save_to": "out/pics", "pick": "1,3-5", "max_mb": 2.5, "limit": 10, "size": "shown"}))
         );
         assert_eq!(b("perf", &[]), ("perf", json!({})));
         assert_eq!(b("visual-diff", &["home", "--save", "--full-page", "--threshold", "10"]), ("visual_diff", json!({"name": "home", "action": "save", "full_page": true, "threshold": 10})));

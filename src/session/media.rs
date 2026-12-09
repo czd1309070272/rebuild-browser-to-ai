@@ -16,10 +16,21 @@ const all=s=>roots.flatMap(r=>[...r.querySelectorAll(s)]);
 const best=s=>{let b=null,bw=-1;for(const p of String(s||'').split(',')){const t=p.trim().split(/\s+/);if(!t[0])continue;const w=t[1]?parseFloat(t[1]):1;if(w>bw){bw=w;b=t[0]}}return b};
 const box=e=>{const r=e.getBoundingClientRect();return [Math.round(r.width),Math.round(r.height)]};
 const shown=e=>{const r=e.getBoundingClientRect();const s=getComputedStyle(e);return r.width>0&&r.height>0&&s.visibility!=='hidden'&&s.display!=='none'};
+const fulls=new Set();
+const LARGE=['data-large','data-zoom','data-zoom-image','data-full','data-fullsize','data-hires','data-highres','data-big','data-large-src','data-full-src','data-src-large','data-image-large','data-original-src','data-origin'];
 for(const e of all('img')){
-  const u=e.currentSrc||e.src||e.getAttribute('data-src')||e.getAttribute('data-original')||e.getAttribute('data-lazy-src')||best(e.getAttribute('srcset')||e.getAttribute('data-srcset'));
+  const sset=e.getAttribute('srcset')||e.getAttribute('data-srcset');
+  const u=e.currentSrc||e.src||e.getAttribute('data-src')||e.getAttribute('data-original')||e.getAttribute('data-lazy-src')||best(sset);
   const [sw,sh]=box(e);
-  add('image',u,{alt:e.alt||e.title||'',w:e.naturalWidth||0,h:e.naturalHeight||0,sw,sh,hidden:!shown(e)});
+  // the big picture behind a thumbnail: a data-* attribute that names it, the picture file the
+  // enclosing link opens, or the largest of the srcset
+  let full=null;
+  for(const k of LARGE){const v=e.getAttribute(k);if(v&&!/^(javascript:|#)/i.test(v)){full=v;break}}
+  if(!full){const a=e.closest('a[href]');const h=a&&a.getAttribute('href');
+    if(h&&!/^(javascript:|#)/i.test(h)){try{if(/\.(png|jpe?g|gif|webp|avif|bmp)$/.test(new URL(h,document.baseURI).pathname.toLowerCase()))full=h}catch(_){}}}
+  if(!full){const b=best(sset);if(b&&abs(b)!==abs(u))full=b}
+  const f=abs(full);if(f&&f!==abs(u))fulls.add(f);
+  add('image',u,{alt:e.alt||e.title||'',w:e.naturalWidth||0,h:e.naturalHeight||0,sw,sh,hidden:!shown(e),full:f&&f!==abs(u)?f:''});
 }
 for(const e of all('video,audio')){
   const k=e.tagName.toLowerCase(),[sw,sh]=box(e);
@@ -32,7 +43,7 @@ for(const e of all('video,audio')){
   for(const t of e.querySelectorAll('track'))add('track',t.src||t.getAttribute('src'),{label:t.label||t.srclang||''});
 }
 const ext={png:'image',jpg:'image',jpeg:'image',gif:'image',webp:'image',avif:'image',svg:'image',bmp:'image',ico:'image',mp4:'video',webm:'video',mov:'video',m4v:'video',mkv:'video',m3u8:'video',mpd:'video',mp3:'audio',wav:'audio',ogg:'audio',m4a:'audio',aac:'audio',flac:'audio',opus:'audio'};
-for(const a of all('a[href]')){try{const p=new URL(a.href,document.baseURI).pathname.toLowerCase();const m=p.match(/\.([a-z0-9]{2,5})$/);if(m&&ext[m[1]]&&!/^javascript:/i.test(a.getAttribute('href')))add(ext[m[1]],a.href,{label:(a.innerText||a.getAttribute('aria-label')||'').trim().slice(0,80),link:true})}catch(e){}}
+for(const a of all('a[href]')){try{if(fulls.has(abs(a.href)))continue;const p=new URL(a.href,document.baseURI).pathname.toLowerCase();const m=p.match(/\.([a-z0-9]{2,5})$/);if(m&&ext[m[1]]&&!/^javascript:/i.test(a.getAttribute('href')))add(ext[m[1]],a.href,{label:(a.innerText||a.getAttribute('aria-label')||'').trim().slice(0,80),link:true})}catch(e){}}
 for(const m of all('meta[property],meta[name]')){const n=(m.getAttribute('property')||m.getAttribute('name')||'').toLowerCase();const c=m.getAttribute('content');
   if(['og:image','og:image:url','twitter:image','twitter:image:src'].includes(n))add('image',c,{alt:'share picture ('+n+')',meta:true});
   else if(['og:video','og:video:url','og:video:secure_url'].includes(n))add('video',c,{label:'share video ('+n+')',meta:true});
@@ -112,8 +123,16 @@ impl Item {
             if is_manifest(&self.url) {
                 s += " [stream playlist: the pieces are not fetched]";
             }
+            if let Some(f) = self.large() {
+                s += &format!("\n    large: {}", short(f, 220));
+            }
         }
         s
+    }
+
+    /// The bigger picture behind a thumbnail, when the page names one.
+    fn large(&self) -> Option<&str> {
+        self.note["full"].as_str().filter(|f| !f.is_empty())
     }
 
     fn saveable(&self) -> bool {
@@ -183,11 +202,11 @@ fn save_dir(p: &str) -> Result<std::path::PathBuf> {
     Ok(path.to_path_buf())
 }
 
-fn file_name(n: usize, item: &Item, ext: &str) -> String {
-    let u = item.url.split(['?', '#']).next().unwrap_or("");
+fn file_name(n: usize, item: &Item, url: &str, ext: &str) -> String {
+    let u = url.split(['?', '#']).next().unwrap_or("");
     let stem = u.rsplit('/').next().unwrap_or("").rsplit_once('.').map_or(u.rsplit('/').next().unwrap_or(""), |(s, _)| s);
     let clean: String = stem.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(40).collect();
-    let clean = if clean.is_empty() || item.url.starts_with("data:") { if item.url.starts_with("data:") { "inline".to_string() } else { item.kind.clone() } } else { clean };
+    let clean = if clean.is_empty() || url.starts_with("data:") { if url.starts_with("data:") { "inline".to_string() } else { item.kind.clone() } } else { clean };
     format!("{n:02}-{clean}.{ext}")
 }
 
@@ -326,6 +345,11 @@ impl Session {
             return Ok(out.trim_end().to_string());
         };
         let dir = save_dir(dir)?;
+        let want_large = match args["size"].as_str().unwrap_or("large") {
+            "large" => true,
+            "shown" => false,
+            other => bail!("size must be large or shown, got {other:?}"),
+        };
         let max_mb = args["max_mb"].as_f64().filter(|m| *m > 0.0).unwrap_or(DEFAULT_MAX_MB).min(500.0);
         let cap = (max_mb * 1_048_576.0) as usize;
         let chosen: Vec<usize> = match args["pick"].as_str().map(str::trim).filter(|p| !p.is_empty() && *p != "all") {
@@ -345,15 +369,35 @@ impl Session {
                 failed += 1;
                 continue;
             }
-            match self.fetch_media(&it.url, cap).await {
+            // the big picture when the page names one (size=large, the default); if that cannot be
+            // fetched, the picture as shown
+            let (mut used, mut fell_back) = (it.url.as_str(), false);
+            let mut got = None;
+            if want_large {
+                if let Some(f) = it.large() {
+                    match self.fetch_media(f, cap).await {
+                        Ok(r) => {
+                            used = f;
+                            got = Some(Ok(r));
+                        }
+                        Err(_) => fell_back = true,
+                    }
+                }
+            }
+            let got = match got {
+                Some(r) => r,
+                None => self.fetch_media(&it.url, cap).await,
+            };
+            match got {
                 Ok((bytes, mime)) => {
-                    let name = file_name(n, it, ext_of(&it.url, &mime));
+                    let name = file_name(n, it, used, ext_of(used, &mime));
                     let path = dir.join(&name);
                     match std::fs::write(&path, &bytes) {
                         Ok(()) => {
                             ok += 1;
                             total += bytes.len();
-                            lines.push(format!("#{n} {} saved: {} ({} KB{})", it.kind, path.display(), (bytes.len() + 1023) / 1024, if mime.is_empty() { String::new() } else { format!(", {}", mime.split(';').next().unwrap_or("")) }));
+                            let which = if used != it.url { ", the large one" } else if fell_back { ", the large one could not be fetched: this is the picture as shown" } else { "" };
+                            lines.push(format!("#{n} {} saved: {} ({} KB{}{})", it.kind, path.display(), (bytes.len() + 1023) / 1024, if mime.is_empty() { String::new() } else { format!(", {}", mime.split(';').next().unwrap_or("")) }, which));
                         }
                         Err(e) => {
                             failed += 1;
