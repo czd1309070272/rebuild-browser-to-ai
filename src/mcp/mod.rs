@@ -435,6 +435,8 @@ sign-ins and cookies from it are not kept",
         "expand" => {
             region = Some(uint("region")?);
             pageno = args["page"].as_u64().unwrap_or(1).max(1) as usize;
+            // a region that held a loading message when it was listed may be filled in by now
+            s.wait_idle().await;
         }
         "scroll" => {
             let dir = args["direction"].as_str().unwrap_or("down");
@@ -510,10 +512,8 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     let prev_keys: Option<std::collections::HashSet<String>> = (name == "scroll")
         .then(|| s.last.as_ref().map(|p| p.view_lines.iter().map(|l| content_key(l)).collect()))
         .flatten();
-    // expand is served from the last snapshot; everything else re-snapshots (ids stay stable)
-    if region.is_none() {
-        s.snapshot().await?;
-    }
+    // every call looks at the page as it is now (ids stay stable), expand included
+    s.snapshot().await?;
     if cached {
         let page = s.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
         let head = format!("# {}\n{}", page.title, page.url);

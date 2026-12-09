@@ -172,7 +172,8 @@ aib type <id> <文字> [--submit] 替换输入框的值（文字写 - 则从标�
 aib select <id> <选项>
 aib fill <id>=<文字> ...        一次填多个；true/false/列表写成 <id>:=<json>，如 5:=true
 aib upload <id> <文件> ...      相对路径按当前目录解析
-aib scroll [down|up|top|bottom] [屏数]
+aib press <键> [--id N]         按键（Enter、Escape、Tab、方向键、Control+a ...），给自绘下拉、滑块、菜单用
+aib scroll [down|up|top|bottom] [屏数] [--id N]   --id：滚动该元素所在的带滚动条的盒子（条款文本、列表、表格）
 aib tab list | switch <n> | close <n>
 aib handoff | resume            把页面交给用户（登录、验证），再收回
 aib screenshot [id] [--grid] [--no-marks]   存成文件并打印路径（需要 AIB_VISION=1）

@@ -252,7 +252,9 @@ impl<'a> Ctx<'a> {
                     // a <button role="switch"> (component libraries) is a toggle with an on/off state
                     let brole = self.attr(i, "role").unwrap_or("");
                     if matches!(brole, "switch" | "checkbox" | "radio" | "menuitemcheckbox" | "menuitemradio") {
-                        self.emit_widget(i, brole, "", false);
+                        // its own words name it (a segmented control's "£5m"); an empty one falls back to aria-label
+                        let own = self.label_of(i, MAX_LABEL, false).unwrap_or_default();
+                        self.emit_widget(i, brole, own.trim(), false);
                         return;
                     }
                     let mut label = self.label_of(i, MAX_LABEL, false).unwrap_or_default();
