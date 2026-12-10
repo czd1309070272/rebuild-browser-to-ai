@@ -16,7 +16,7 @@ use std::{
 
 const KEEP: Duration = Duration::from_secs(14 * 24 * 3600);
 /// Tools that do not change the page: nothing new to record.
-const SKIP: &[&str] = &["read", "expand", "screenshot", "console", "network", "check", "inspect", "wait_for", "export_test", "storage", "perf", "a11y", "visual_diff"];
+const SKIP: &[&str] = &["evidence", "read", "expand", "screenshot", "console", "network", "check", "inspect", "wait_for", "export_test", "storage", "perf", "a11y", "visual_diff"];
 
 pub struct Evidence {
     dir: PathBuf,
@@ -24,16 +24,24 @@ pub struct Evidence {
 }
 
 fn base() -> Option<PathBuf> {
+    base_folder(false)
+}
+
+/// `ignore_off`: the trail is being turned on by hand, so `AIB_EVIDENCE=off` does not apply.
+fn base_folder(ignore_off: bool) -> Option<PathBuf> {
     match std::env::var("AIB_EVIDENCE").ok().as_deref() {
-        Some("off") | Some("0") => None,
+        Some("off") | Some("0") if !ignore_off => None,
+        Some("off") | Some("0") => Some(default_folder()),
         Some(p) if !p.is_empty() => Some(PathBuf::from(p)),
-        _ => {
-            let root = std::env::var("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local/share"));
-            Some(root.join("aib").join("evidence"))
-        }
+        _ => Some(default_folder()),
     }
+}
+
+fn default_folder() -> PathBuf {
+    let root = std::env::var("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local/share"));
+    root.join("aib").join("evidence")
 }
 
 fn now_ms() -> u128 {
@@ -51,12 +59,27 @@ fn redact(v: &Value, key: &str) -> Value {
 }
 
 impl Evidence {
+    /// The trail as the environment asks for it (on unless `AIB_EVIDENCE=off`).
     pub fn start() -> Option<Evidence> {
-        let base = base()?;
+        Self::in_folder(base()?)
+    }
+
+    /// The trail turned on while running: `AIB_EVIDENCE=off` only sets how it starts, so it is
+    /// ignored here; a folder named there is still used.
+    pub fn start_now() -> Option<Evidence> {
+        Self::in_folder(base_folder(true)?)
+    }
+
+    fn in_folder(base: PathBuf) -> Option<Evidence> {
         let dir = base.join(format!("{}-{}", now_ms() / 1000, std::process::id()));
         std::fs::create_dir_all(&dir).ok()?;
         prune(&base);
         Some(Evidence { dir, n: 0 })
+    }
+
+    /// Steps recorded so far.
+    pub fn count(&self) -> u32 {
+        self.n
     }
 
     pub fn wants(tool: &str) -> bool {

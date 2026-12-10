@@ -29,6 +29,14 @@ for(const r of st.ce||[]){const e=eds[r.i];if(!e||(r.k&&(e.id||e.getAttribute('a
 if(e.innerHTML.replace(/<br\\/?>/g,'').trim())continue;e.innerHTML=r.h;e.dispatchEvent(new InputEvent('input',{bubbles:true}))}\
 scrollTo(st.sx||0,st.sy||0)}";
 
+/// Where a browser was, in enough detail to put a new one there (see `Session::checkpoint`).
+pub struct Checkpoint {
+    url: String,
+    cookies: Option<Value>,
+    state: Option<Value>,
+    emu: Emu,
+}
+
 impl Session {
     /// A window is on screen for a human step.
     pub fn is_headed(&self) -> bool {
@@ -132,6 +140,42 @@ impl Session {
         let state = self.capture_state().await;
         let profile = self.browser.close_keep().await;
         let mut s = Session::start(mode, Some(profile)).await?;
+        s.put_back(mode, url, cookies, state, emu).await?;
+        Ok(s)
+    }
+
+    /// What a new browser needs to carry on where this one is: the page, the cookies, what was
+    /// typed, the emulation. Taken while the page still answers; used if it freezes or crashes.
+    pub async fn checkpoint(&self) -> Option<Checkpoint> {
+        if self.mode == Mode::Visible || self.stalled() {
+            return None;
+        }
+        let url = self.last.as_ref().map(|p| p.url.clone()).filter(|u| u.starts_with("http") || u.starts_with("file:"))?;
+        let cookies = self
+            .cdp()
+            .send("Network.getAllCookies", json!({}), self.s())
+            .await
+            .ok()
+            .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
+            .and_then(|v| v.get("cookies").cloned());
+        let state = self.capture_state().await;
+        Some(Checkpoint { url, cookies, state, emu: self.emu.clone() })
+    }
+
+    /// A new browser on the page of `cp`, with its cookies and typed values put back. Says what
+    /// came back.
+    pub async fn recover(cp: Checkpoint) -> Result<(Session, String)> {
+        let mut s = Session::start(Mode::Headless, None).await?;
+        let typed = cp.state.as_ref().and_then(|st| st["fields"].as_array().map(|f| f.len())).unwrap_or(0);
+        s.put_back(Mode::Headless, cp.url.clone(), cp.cookies, cp.state, cp.emu).await?;
+        let what = if typed > 0 { format!("; {typed} typed or chosen values put back") } else { String::new() };
+        Ok((s, format!("the browser was restarted after the page stopped answering and reopened {} with its cookies{what}; element ids start from 1 again", cp.url)))
+    }
+
+    /// Open `url` in this fresh browser and put back cookies, emulation, sessionStorage, typed
+    /// values and the scroll position of the page it replaces.
+    async fn put_back(&mut self, mode: Mode, url: String, cookies: Option<Value>, state: Option<Value>, emu: Emu) -> Result<()> {
+        let s = self;
         if let Some(st) = state.as_ref().filter(|st| st["url"].as_str() == Some(url.as_str())) {
             // sessionStorage belongs to the tab: set it again before the page's own scripts run
             if st["ss"].as_object().is_some_and(|o| !o.is_empty()) {
@@ -172,7 +216,7 @@ impl Session {
                 settle(s.cdp(), s.s()).await;
             }
         }
-        Ok(s)
+        Ok(())
     }
 
     /// The fields the page shows with something other than their starting value, the scroll

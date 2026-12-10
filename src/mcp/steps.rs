@@ -10,7 +10,7 @@ pub(super) const MAX_STEPS: usize = 30;
 pub(super) const STEPS_CAP: Duration = Duration::from_secs(180);
 
 /// Tools that make no sense inside a batch: a batch is text only and nobody is there to hand over to.
-const NOT_IN_STEPS: [&str; 4] = ["steps", "screenshot", "click_at", "handoff"];
+const NOT_IN_STEPS: [&str; 5] = ["steps", "screenshot", "click_at", "handoff", "evidence"];
 
 /// Tools whose reply is a verdict, not a page: shown in full when they fail.
 fn is_verdict(tool: &str) -> bool {

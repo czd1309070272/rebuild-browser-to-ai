@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub const COMMANDS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
-    "visual-diff", "export-test", "inspect", "status", "stop", "daemon", "help",
+    "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "daemon", "help",
 ];
 
 /// Tools only development mode (`AIB_DEV=1`) provides.
@@ -20,7 +20,7 @@ pub const DEV_TOOLS: &[&str] = &[
 pub const TOOLS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
-    "visual_diff", "export_test", "inspect",
+    "visual_diff", "export_test", "inspect", "evidence",
 ];
 
 pub fn is_command(a: &str) -> bool {
@@ -57,6 +57,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [--size large|shown]   write them into a folder (only when asked to);
                                   a thumbnail whose big picture the page names is saved as the big one unless --size shown
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
+  aib evidence [on|off|status]    the evidence trail: a screenshot and a log line per step, saved for the user (never shown to you); on by default
   aib status | aib stop [--all]   running sessions; close a session's browser
 
 Development mode (the session must be started with AIB_DEV=1; for testing your own web app):
@@ -424,6 +425,14 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
         "outline" => "outline",
         "handoff" => "handoff",
         "resume" => "resume",
+        "evidence" => {
+            let mode = p.pos.first().map(String::as_str).unwrap_or("status");
+            if !matches!(mode, "on" | "off" | "status") {
+                bail!("evidence: {mode:?} is not on, off or status. usage: aib evidence [on|off|status]");
+            }
+            args["mode"] = json!(mode);
+            "evidence"
+        }
         "expand" => {
             args["region"] = json!(number(p, 0, "region", "aib expand <region>")?);
             "expand"
@@ -732,7 +741,7 @@ mod tests {
             ("scroll", vec![]), ("tab", vec!["list"]), ("handoff", vec![]), ("resume", vec![]), ("screenshot", vec![]),
             ("console", vec![]), ("network", vec![]), ("check", vec![]), ("wait-for", vec!["--network-idle"]), ("steps", vec!["[]"]),
             ("evaluate", vec!["1"]), ("emulate", vec![]), ("storage", vec![]), ("media", vec![]), ("perf", vec![]), ("a11y", vec![]),
-            ("visual-diff", vec!["n"]), ("export-test", vec![]), ("inspect", vec!["1"])]
+            ("visual-diff", vec!["n"]), ("export-test", vec![]), ("inspect", vec!["1"]), ("evidence", vec!["off"])]
         {
             let (tool, _) = build(cmd, &p(cmd, &a)).unwrap();
             assert!(TOOLS.contains(&tool), "{cmd} builds {tool}, which the daemon would refuse");

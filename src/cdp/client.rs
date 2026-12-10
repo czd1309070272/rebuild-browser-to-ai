@@ -90,7 +90,8 @@ impl Cdp {
             }
         });
 
-        let (p, ev) = (pending.clone(), events.clone());
+        let stalled: Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let (p, ev, dead) = (pending.clone(), events.clone(), stalled.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
                 let Message::Text(t) = msg else { continue };
@@ -110,13 +111,15 @@ impl Cdp {
                     let _ = ev.send(Event { method, session_id: inc.session_id, params });
                 }
             }
-            // connection closed: fail everything still waiting
+            // connection closed (the browser crashed or was closed): nothing will answer again, so
+            // later calls fail at once and the runner starts a new browser
+            dead.store(true, Ordering::Relaxed);
             for (_, s) in p.lock().unwrap().drain() {
                 let _ = s.send(Err("connection closed".into()));
             }
         });
 
-        Ok(Self { tx, next_id: Arc::new(AtomicU64::new(1)), pending, events, stalled: Default::default() })
+        Ok(Self { tx, next_id: Arc::new(AtomicU64::new(1)), pending, events, stalled })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {

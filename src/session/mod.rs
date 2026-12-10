@@ -28,6 +28,7 @@ mod wait;
 mod waitfor;
 
 pub use emulate::{Emu, Net, Viewport, net_preset, preset};
+pub use launch::Checkpoint;
 pub use site::{site_host, site_port};
 use js::*;
 use wait::*;

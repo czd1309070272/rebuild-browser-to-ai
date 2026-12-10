@@ -41,7 +41,20 @@ pub struct Runner {
     session: Option<Session>,
     dash: Option<crate::dash::Shared>,
     evidence: Option<crate::evidence::Evidence>,
+    /// recording now (the folder is kept while it is switched off)
+    evidence_on: bool,
     announced: bool,
+    /// where the browser was after the last step that changed the page: what a new browser needs
+    checkpoint: Option<crate::session::Checkpoint>,
+    /// the browser froze or died: the next call starts a new one there
+    recover: Option<crate::session::Checkpoint>,
+}
+
+/// Tools that act on what an element id names, or on the focus: after a restart the ids are new,
+/// so they are not carried out on a guess.
+fn needs_old_ids(name: &str, args: &Value) -> bool {
+    matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload" | "expand")
+        || (name == "scroll" && args["id"].is_u64())
 }
 
 impl Runner {
@@ -51,11 +64,66 @@ impl Runner {
         if let Some(e) = &evidence {
             eprintln!("aib: evidence (screenshot + log per action, not shown to the AI): {}", e.dir().display());
         }
-        Self { session: None, dash, evidence, announced: false }
+        let evidence_on = evidence.is_some();
+        Self { session: None, dash, evidence, evidence_on, announced: false, checkpoint: None, recover: None }
+    }
+
+    fn quick(name: &str, args: &Value, ok: bool, text: String) -> Outcome {
+        Outcome { ok, text, picture: None, ms: 0, seq: None, info: (name.to_string(), args.clone(), ok, 0) }
+    }
+
+    /// The `evidence` tool: switch the trail on or off while running, or say where it is.
+    fn evidence_tool(&mut self, args: &Value) -> Outcome {
+        let mode = args["mode"].as_str().unwrap_or("status");
+        match mode {
+            "on" => {
+                if self.evidence.is_none() {
+                    self.evidence = crate::evidence::Evidence::start_now();
+                }
+                self.evidence_on = self.evidence.is_some();
+            }
+            "off" => self.evidence_on = false,
+            "status" => {}
+            other => return Self::quick("evidence", args, false, format!("evidence: mode must be on, off or status, got {other:?}")),
+        }
+        let text = match (&self.evidence, self.evidence_on) {
+            (Some(e), true) => format!("evidence trail is on: a screenshot and a log line for every step that changes the page, in {} ({} so far). They stay on the user's computer; you do not receive them.", e.dir().display(), e.count()),
+            (Some(e), false) => format!("evidence trail is off ({} steps were recorded in {}). `evidence on` starts it again.", e.count(), e.dir().display()),
+            (None, _) => "evidence trail is off (nothing recorded). `evidence on` starts it.".to_string(),
+        };
+        Self::quick("evidence", args, true, text)
     }
 
     /// One tool call, start to finish.
     pub async fn run(&mut self, name: &str, args: &Value) -> Outcome {
+        if name == "evidence" {
+            return self.evidence_tool(args);
+        }
+        // A browser that froze or died is replaced by one on the same page (cookies, typed values).
+        // A call that names an element by id is answered with the new page instead: the ids are new.
+        let mut front_note: Option<String> = None;
+        let (mut name, mut args) = (name, args);
+        let read_args = json!({});
+        if name == "open" {
+            self.recover = None; // an address given on purpose replaces the page that was lost
+        } else if self.session.is_none() {
+            if let Some(cp) = self.recover.take() {
+                match tokio::time::timeout(Duration::from_secs(60), Session::recover(cp)).await {
+                    Ok(Ok((s, note))) => {
+                        self.session = Some(s);
+                        if needs_old_ids(name, args) {
+                            front_note = Some(format!("{note}. Your {name} was NOT carried out: its element ids belong to the old page. Pick from this page"));
+                            (name, args) = ("read", &read_args);
+                        } else {
+                            front_note = Some(note);
+                        }
+                    }
+                    _ => front_note = Some("the browser froze and could not be restarted on the same page; open the page again".into()),
+                }
+            }
+        }
+        let name = name;
+        let args = args;
         let watching = self.dash.as_ref().is_some_and(|d| d.lock().unwrap().watching());
         // before an action on an element: where it is, and what the page looked like
         let mut before: Option<(Option<[f64; 4]>, Option<(Vec<u8>, f64)>)> = None;
@@ -87,7 +155,16 @@ impl Runner {
             if let Some(s) = self.session.take() {
                 let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
             }
-            text.push_str("\n(The page stopped responding, so the browser was restarted. Open the page again.)");
+            // the page as it was before this call: the next call opens a new browser there
+            self.recover = self.checkpoint.take();
+            text.push_str(if self.recover.is_some() {
+                "\n(The page stopped responding, so the browser was closed. The next call starts a new one on the same page with its cookies and typed values; this call's action may not have happened.)"
+            } else {
+                "\n(The page stopped responding, so the browser was restarted. Open the page again.)"
+            });
+        }
+        if let Some(n) = front_note {
+            text = format!("({n})\n{text}");
         }
         // a picture goes out with its context; a failed one says why
         let mut picture: Option<Vec<u8>> = None;
@@ -157,7 +234,15 @@ impl Runner {
             }
         }
         let (tool, targs, ok, ms) = &o.info;
-        if let Some(ev) = self.evidence.as_mut() {
+        // where the page stands now, for a restart if it freezes (not after a call that failed)
+        if *ok && (crate::evidence::Evidence::wants(tool) || self.checkpoint.is_none()) {
+            if let Some(s) = self.session.as_ref() {
+                if let Some(cp) = s.checkpoint().await {
+                    self.checkpoint = Some(cp);
+                }
+            }
+        }
+        if let Some(ev) = self.evidence.as_mut().filter(|_| self.evidence_on) {
             if crate::evidence::Evidence::wants(tool) {
                 if let Some(s) = self.session.as_ref() {
                     let shot = s.screenshot().await.map(|(img, _)| img);

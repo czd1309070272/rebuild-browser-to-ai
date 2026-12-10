@@ -93,28 +93,37 @@ fn data_on_its_way(s: Option<&str>) -> bool {
     inflight().lock().unwrap().iter().any(|((sid, _), t)| sid == s && t.elapsed() < YOUNG_REQUEST)
 }
 
+/// [ms since the DOM last changed, ms until the page's own finite animations and transitions end]:
+/// a menu that slides in or a dialog that fades in is not at rest yet, and a picture taken or a
+/// click made halfway lands on something that is still moving. Endless animations (spinners) are
+/// not waited for.
+const REST_JS: &str = "(()=>{let a=0;try{for(const n of document.getAnimations()){if(n.playState!=='running')continue;\
+const t=n.effect&&n.effect.getComputedTiming();if(!t||!isFinite(t.endTime))continue;\
+const left=(t.endTime-(n.currentTime||0))/Math.abs(n.playbackRate||1);if(left>a)a=left}}catch(e){}\
+return [performance.now()-(window.__aibLast||0),a]})()";
+
+/// The longest a still-running animation holds a page up (a long one is not worth the wait).
+const ANIMATION_CAP_MS: f64 = 700.0;
+
 pub(super) async fn settle(cdp: &Cdp, s: Option<&str>) {
     let quiet_ms = quiet_ms();
     let end = Instant::now() + SETTLE_CAP;
+    let anim_end = Instant::now() + Duration::from_millis(ANIMATION_CAP_MS as u64);
     while Instant::now() < end {
-        let r = cdp
-            .send(
-                "Runtime.evaluate",
-                json!({"expression": "performance.now()-(window.__aibLast||0)", "returnByValue": true}),
-                s,
-            )
-            .await;
-        let quiet = r
-            .ok()
-            .and_then(|r| serde_json::from_str::<Value>(r.get()).ok())
-            .and_then(|v| v["result"]["value"].as_f64())
-            .unwrap_or(quiet_ms);
+        let r = cdp.send("Runtime.evaluate", json!({"expression": REST_JS, "returnByValue": true}), s).await;
+        let v = r.ok().and_then(|r| serde_json::from_str::<Value>(r.get()).ok()).map(|v| v["result"]["value"].clone());
+        let quiet = v.as_ref().and_then(|v| v[0].as_f64()).unwrap_or(quiet_ms);
+        let moving = v.as_ref().and_then(|v| v[1].as_f64()).unwrap_or(0.0);
         let out = data_on_its_way(s);
-        if quiet >= quiet_ms && !out {
+        let animating = moving > 16.0 && Instant::now() < anim_end;
+        if quiet >= quiet_ms && !out && !animating {
             return;
         }
         // when only a request is out, look again soon: its answer will change the page
-        let pause = if quiet >= quiet_ms { 40.0 } else { (quiet_ms - quiet).max(10.0) };
+        let mut pause = if quiet >= quiet_ms { 40.0 } else { (quiet_ms - quiet).max(10.0) };
+        if animating && quiet >= quiet_ms {
+            pause = moving.min(ANIMATION_CAP_MS).clamp(20.0, 250.0);
+        }
         tokio::time::sleep(Duration::from_millis(pause as u64)).await;
     }
 }
