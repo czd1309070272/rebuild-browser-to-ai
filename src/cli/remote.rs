@@ -301,6 +301,59 @@ pub async fn serve_cmd(p: &args::Parsed) -> Result<()> {
     }
 }
 
+/// The evidence trail of this computer, for a window on another one: the runs, the log of a run,
+/// one screenshot. Only names of the form the trail itself makes are accepted, so a request cannot
+/// reach any other file.
+fn evidence_op(op: &str, req: &Value) -> Result<Value> {
+    let root = crate::evidence::folder_for_reading();
+    let digits = |s: &str, a: char| s.split(a).count() == 2 && s.split(a).all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
+    match op {
+        "evidence_runs" => {
+            let mut runs: Vec<(u64, String, usize)> = std::fs::read_dir(&root)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|e| {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !digits(&name, '-') || !e.path().is_dir() {
+                        return None;
+                    }
+                    let steps = std::fs::read_to_string(e.path().join("log.jsonl")).map(|t| t.lines().count()).unwrap_or(0);
+                    (steps > 0).then(|| (name.split('-').next().and_then(|a| a.parse().ok()).unwrap_or(0), name, steps))
+                })
+                .collect();
+            runs.sort_by(|a, b| b.0.cmp(&a.0));
+            runs.truncate(40);
+            let list: Vec<Value> = runs.into_iter().map(|(started, run, steps)| json!({"run": run, "started": started, "steps": steps})).collect();
+            Ok(json!({"ok": true, "runs": list}))
+        }
+        "evidence_steps" => {
+            let run = req["run"].as_str().unwrap_or("");
+            if !digits(run, '-') {
+                return Ok(json!({"ok": false, "text": "not a run name"}));
+            }
+            let text = std::fs::read_to_string(root.join(run).join("log.jsonl")).unwrap_or_default();
+            let text: String = if text.len() > 2_000_000 { text.lines().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("\n") } else { text };
+            Ok(json!({"ok": true, "text": text}))
+        }
+        _ => {
+            let (run, file) = (req["run"].as_str().unwrap_or(""), req["file"].as_str().unwrap_or(""));
+            let file_ok = file.len() <= 40 && file.ends_with(".jpg") && file.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+            if !digits(run, '-') || !file_ok || file.contains("..") {
+                return Ok(json!({"ok": false, "text": "not a screenshot name"}));
+            }
+            match std::fs::read(root.join(run).join(file)) {
+                Ok(b) if b.len() <= 12_000_000 => {
+                    use base64::Engine;
+                    Ok(json!({"ok": true, "data": base64::engine::general_purpose::STANDARD.encode(b)}))
+                }
+                Ok(_) => Ok(json!({"ok": false, "text": "too big"})),
+                Err(_) => Ok(json!({"ok": false, "text": "no such screenshot"})),
+            }
+        }
+    }
+}
+
 async fn reply(wr: &mut tokio::net::tcp::OwnedWriteHalf, v: Value) {
     let _ = wr.write_all(format!("{v}\n").as_bytes()).await;
     let _ = wr.flush().await;
@@ -338,6 +391,7 @@ async fn handle(sock: TcpStream, token: &str) {
             }
             Ok(json!({"ok": true, "text": format!("stopped {n} session(s)")}))
         }
+        "evidence_runs" | "evidence_steps" | "evidence_shot" => evidence_op(&op, &req),
         "ping" | "stop" | "call" => {
             if let Some(o) = req.as_object_mut() {
                 o.remove("token");

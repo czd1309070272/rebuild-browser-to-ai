@@ -33,6 +33,8 @@ fn home() -> PathBuf {
 // ---- evidence ----
 
 pub struct EvDir {
+    /// the run's folder name (`<start>-<pid>`)
+    pub name: String,
     pub path: PathBuf,
     pub started: u64,
     pub steps: usize,
@@ -50,7 +52,7 @@ pub fn evidence_dirs() -> Vec<EvDir> {
             let name = e.file_name().to_string_lossy().to_string();
             let started = name.split_once('-')?.0.parse::<u64>().ok()?;
             let steps = std::fs::read_to_string(e.path().join("log.jsonl")).map(|s| s.lines().count()).unwrap_or(0);
-            Some(EvDir { path: e.path(), started, steps })
+            Some(EvDir { name, path: e.path(), started, steps })
         })
         .filter(|d: &EvDir| d.steps > 0) // a run that did nothing has nothing to show
         .collect();
@@ -70,9 +72,12 @@ pub struct Step {
 }
 
 pub fn steps(dir: &Path) -> Vec<Step> {
-    std::fs::read_to_string(dir.join("log.jsonl"))
-        .unwrap_or_default()
-        .lines()
+    steps_from_text(&std::fs::read_to_string(dir.join("log.jsonl")).unwrap_or_default(), dir)
+}
+
+/// The lines of a `log.jsonl`; the screenshots they name are in `shots`.
+pub fn steps_from_text(text: &str, shots: &Path) -> Vec<Step> {
+    text.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .map(|v| Step {
             n: v["n"].as_u64().unwrap_or(0),
@@ -84,7 +89,7 @@ pub fn steps(dir: &Path) -> Vec<Step> {
                 Value::Object(m) if m.keys().any(|k| k != "url") => m.iter().filter(|(k, _)| *k != "url").map(|(k, x)| format!("{k}={}", x.to_string().trim_matches('"'))).collect::<Vec<_>>().join(" "),
                 _ => String::new(),
             },
-            shot: v["shot"].as_str().map(|f| dir.join(f)),
+            shot: v["shot"].as_str().map(|f| shots.join(f)),
         })
         .collect()
 }
@@ -193,6 +198,7 @@ pub struct RemoteRow {
     pub name: String,
     pub host: String,
     pub port: u16,
+    pub token: String,
 }
 
 /// The computers this one may control (what `aib remote add` saved).
@@ -202,7 +208,7 @@ pub fn remotes() -> Vec<RemoteRow> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(n, r)| Some(RemoteRow { name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()? }))
+        .filter_map(|(n, r)| Some(RemoteRow { name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() }))
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -232,4 +238,63 @@ pub fn lan_address() -> Option<String> {
 pub fn server_up(listen: &str) -> bool {
     let port = listen.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()).unwrap_or(7799);
     std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok()
+}
+
+// ---- another computer's evidence, fetched through its aib server ----
+
+/// One request to a computer's server (see aib's `cli/remote.rs`): a line of JSON out, one back.
+pub fn remote_call(r: &RemoteRow, mut req: Value) -> Result<Value, String> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::ToSocketAddrs;
+    req["token"] = Value::String(r.token.clone());
+    req["session"] = Value::String("default".into());
+    let addr = (r.host.as_str(), r.port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3)).map_err(|e| format!("{}: {e}", r.name))?;
+    s.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok();
+    s.write_all(format!("{req}\n").as_bytes()).map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(s).read_line(&mut line).map_err(|e| format!("{}: {e}", r.name))?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    if v["ok"].as_bool() == Some(true) { Ok(v) } else { Err(v["text"].as_str().unwrap_or("refused").to_string()) }
+}
+
+fn cache_root() -> PathBuf {
+    local_root().join("remote-cache")
+}
+
+/// The runs of a computer's evidence trail, newest first.
+pub fn remote_runs(r: &RemoteRow) -> Result<Vec<EvDir>, String> {
+    let v = remote_call(r, serde_json::json!({"op": "evidence_runs"}))?;
+    Ok(v["runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            let name = x["run"].as_str()?.to_string();
+            Some(EvDir { path: cache_root().join(&r.name).join(&name), name, started: x["started"].as_u64()?, steps: x["steps"].as_u64()? as usize })
+        })
+        .collect())
+}
+
+/// The steps of one run on a computer; their screenshots are fetched when one is looked at.
+pub fn remote_steps(r: &RemoteRow, run: &str) -> Result<Vec<Step>, String> {
+    let v = remote_call(r, serde_json::json!({"op": "evidence_steps", "run": run}))?;
+    Ok(steps_from_text(v["text"].as_str().unwrap_or(""), &cache_root().join(&r.name).join(run)))
+}
+
+/// A screenshot that lives on another computer: fetch it into the cache if it is not there yet.
+pub fn ensure_remote_shot(path: &Path, remotes: &[RemoteRow]) {
+    use base64::Engine;
+    if path.exists() {
+        return;
+    }
+    let Ok(rel) = path.strip_prefix(cache_root()) else { return };
+    let parts: Vec<String> = rel.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+    let [remote, run, file] = parts.as_slice() else { return };
+    let Some(r) = remotes.iter().find(|r| &r.name == remote) else { return };
+    let Ok(v) = remote_call(r, serde_json::json!({"op": "evidence_shot", "run": run, "file": file})) else { return };
+    if let Some(bytes) = v["data"].as_str().and_then(|d| base64::engine::general_purpose::STANDARD.decode(d).ok()) {
+        let _ = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")));
+        let _ = std::fs::write(path, bytes);
+    }
 }

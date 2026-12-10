@@ -68,9 +68,14 @@ pub struct App {
     r_name: String,
     r_addr: String,
     r_token: String,
-    r_new: HashMap<String, (String, String)>,
     server_up: bool,
     show_token: bool,
+    /// whose evidence the evidence page shows: None is this computer
+    ev_source: Option<String>,
+    /// where a new session is started: None is this computer
+    new_target: Option<String>,
+    /// computers being asked right now (one question at a time each)
+    rbusy: std::collections::HashSet<String>,
     skill_note: String,
     dirs: Vec<EvDir>,
     dir_sel: Option<usize>,
@@ -105,9 +110,11 @@ impl App {
             r_name: String::new(),
             r_addr: String::new(),
             r_token: String::new(),
-            r_new: HashMap::new(),
             server_up: false,
             show_token: false,
+            ev_source: None,
+            new_target: None,
+            rbusy: Default::default(),
             skill_note: String::new(),
             dirs: Vec::new(),
             dir_sel: None,
@@ -122,6 +129,9 @@ impl App {
                 (PathBuf::from(p), Instant::now(), secs, false)
             }),
         };
+        // development aid: AIB_LAUNCHER_SOURCE=<computer> opens the evidence page on that computer's trail
+        app.remotes = files::remotes();
+        app.ev_source = std::env::var("AIB_LAUNCHER_SOURCE").ok().filter(|s| !s.is_empty());
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
             app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote].get(t).copied().unwrap_or(Tab::Sessions));
         }
@@ -133,6 +143,7 @@ impl App {
                 app.load_steps();
             }
         }
+        app.remotes = files::remotes();
         app.refresh();
         app
     }
@@ -205,6 +216,7 @@ impl App {
                     self.asked = true;
                 }
                 Msg::Remote(name, info) => {
+                    self.rbusy.remove(&name);
                     self.rinfo.insert(name, info);
                 }
                 Msg::Server(up) => self.server_up = up,
@@ -214,7 +226,7 @@ impl App {
                 }
             }
         }
-        if self.tab == Tab::Remote && self.last_remote.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+        if matches!(self.tab, Tab::Remote | Tab::Sessions) && self.last_remote.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
             self.refresh_remotes();
         }
         // the list follows what happens outside the launcher too
@@ -230,6 +242,9 @@ impl App {
         self.remotes = files::remotes();
         let Some(exe) = self.exe() else { return };
         for r in &self.remotes {
+            if !self.rbusy.insert(r.name.clone()) {
+                continue; // still waiting for the last answer
+            }
             let (name, exe, tx, ctx) = (r.name.clone(), exe.clone(), self.tx.clone(), self.ctx.clone());
             std::thread::spawn(move || {
                 let (ok, hello) = run::aib(&exe, &["remote", "ping", &name], &[]);
@@ -251,7 +266,17 @@ impl App {
     }
 
     fn load_evidence(&mut self) {
-        self.dirs = files::evidence_dirs();
+        self.dirs = match self.ev_source.clone() {
+            None => files::evidence_dirs(),
+            Some(name) => match self.remotes.iter().find(|r| r.name == name).map(files::remote_runs) {
+                Some(Ok(d)) => d,
+                Some(Err(e)) => {
+                    self.say(format!("读取 {name} 的证据失败：{e}"));
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+        };
         if self.dir_sel.is_none_or(|i| i >= self.dirs.len()) {
             self.dir_sel = if self.dirs.is_empty() { None } else { Some(0) };
         }
@@ -259,12 +284,17 @@ impl App {
     }
 
     fn load_steps(&mut self) {
-        self.steps = self.dir_sel.and_then(|i| self.dirs.get(i)).map(|d| files::steps(&d.path)).unwrap_or_default();
+        self.steps = match (self.ev_source.clone(), self.dir_sel.and_then(|i| self.dirs.get(i))) {
+            (None, Some(d)) => files::steps(&d.path),
+            (Some(name), Some(d)) => self.remotes.iter().find(|r| r.name == name).and_then(|r| files::remote_steps(r, &d.name).ok()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
         self.step_sel = if self.steps.is_empty() { None } else { Some(self.steps.len() - 1) };
     }
 
     fn texture(&mut self, path: &PathBuf) -> Option<egui::TextureHandle> {
         if !self.textures.contains_key(path) {
+            files::ensure_remote_shot(path, &self.remotes);
             let tex = std::fs::read(path).ok().and_then(|b| image::load_from_memory(&b).ok()).map(|img| {
                 let rgba = img.to_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];
@@ -307,31 +337,32 @@ impl App {
 
 fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
     let (_, out) = run::aib(exe, &["status"], &[]);
-    out.lines()
-        .filter_map(|l| {
-            // a session that is starting or in the middle of a command does not answer for a moment
-            if let Some((name, _)) = l.split_once(": busy (") {
-                return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, at: None, evidence: None, busy: true });
-            }
-            let (name, rest) = l.split_once(": running (")?;
-            let rest = rest.trim_end_matches(')');
-            let parts: Vec<&str> = rest.split(", ").collect();
-            Some(Sess {
-                name: name.to_string(),
-                pid: parts.first().map(|p| p.trim_start_matches("pid ").to_string()).unwrap_or_default(),
-                dev: parts.contains(&"development mode"),
-                pictures: parts.contains(&"pictures on"),
-                watch: parts.iter().find_map(|p| p.strip_prefix("watch ").map(str::to_string)),
-                at: parts.iter().find_map(|p| p.strip_prefix("at ").map(str::to_string)),
-                evidence: parts.iter().find_map(|p| match *p {
-                    "evidence on" => Some(true),
-                    "evidence off" => Some(false),
-                    _ => None,
-                }),
-                busy: false,
-            })
-        })
-        .collect()
+    out.lines().filter_map(parse_line).collect()
+}
+
+/// "name: running (pid 1, watch http://..., at https://..., evidence on)" or "name: busy (...)".
+fn parse_line(l: &str) -> Option<Sess> {
+    // a session that is starting or in the middle of a command does not answer for a moment
+    if let Some((name, _)) = l.split_once(": busy (") {
+        return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, at: None, evidence: None, busy: true });
+    }
+    let (name, rest) = l.split_once(": running (")?;
+    let rest = rest.trim_end_matches(')');
+    let parts: Vec<&str> = rest.split(", ").collect();
+    Some(Sess {
+        name: name.to_string(),
+        pid: parts.first().map(|p| p.trim_start_matches("pid ").to_string()).unwrap_or_default(),
+        dev: parts.contains(&"development mode"),
+        pictures: parts.contains(&"pictures on"),
+        watch: parts.iter().find_map(|p| p.strip_prefix("watch ").map(str::to_string)),
+        at: parts.iter().find_map(|p| p.strip_prefix("at ").map(str::to_string)),
+        evidence: parts.iter().find_map(|p| match *p {
+            "evidence on" => Some(true),
+            "evidence off" => Some(false),
+            _ => None,
+        }),
+        busy: false,
+    })
 }
 
 impl eframe::App for App {
@@ -346,9 +377,10 @@ impl eframe::App for App {
             .show(ui, |ui| {
                 kit::brand(ui);
                 ui.add_space(22.0);
-                let n = self.sessions.len().to_string();
+                let total = self.sessions.len() + self.rinfo.values().map(|i| i.sessions.len()).sum::<usize>();
+                let n = total.to_string();
                 let items = [
-                    (Tab::Sessions, Icon::Sessions, "会话", if self.sessions.is_empty() { None } else { Some(n.as_str()) }),
+                    (Tab::Sessions, Icon::Sessions, "会话", if total == 0 { None } else { Some(n.as_str()) }),
                     (Tab::Remote, Icon::Remote, "远程", None),
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
@@ -420,8 +452,16 @@ impl App {
     fn sessions_tab(&mut self, ui: &mut egui::Ui) {
         kit::page_title(ui, "会话", "每个会话是一个独立的浏览器，AI 通过 aib 使用它们。");
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0 - 3.0;
-        let running = self.sessions.len();
-        let on = self.sessions.iter().filter(|s| s.evidence == Some(true)).count();
+        let others: Vec<(String, bool, Vec<Sess>)> = self
+            .remotes
+            .iter()
+            .map(|r| {
+                let info = self.rinfo.get(&r.name);
+                (r.name.clone(), info.is_some_and(|i| i.online), info.map(|i| i.sessions.iter().filter_map(|l| parse_line(l)).collect()).unwrap_or_default())
+            })
+            .collect();
+        let running = self.sessions.len() + others.iter().map(|o| o.2.len()).sum::<usize>();
+        let on = self.sessions.iter().chain(others.iter().flat_map(|o| o.2.iter())).filter(|s| s.evidence == Some(true)).count();
         ui.horizontal_top(|ui| {
             stat(ui, w, "运行中的会话", &running.to_string(), if running > 0 { ACCENT } else { MUTED });
             stat(ui, w, "证据记录", if running == 0 { "—" } else if on == running { "全部开启" } else if on == 0 { "全部关闭" } else { "部分开启" }, if on > 0 { GOOD } else { MUTED });
@@ -432,7 +472,12 @@ impl App {
         let mut stop: Option<String> = None;
         let mut evidence: Option<(String, bool)> = None;
         let mut watch: Option<String> = None;
-        if self.sessions.is_empty() {
+        if self.sessions.is_empty() && others.iter().any(|o| !o.2.is_empty()) {
+            // the sessions are on the other computers: no need for the big empty card
+            kit::card(ui, |ui| {
+                ui.label(RichText::new("这台电脑上没有会话在运行").color(MUTED));
+            });
+        } else if self.sessions.is_empty() {
             kit::card(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(14.0);
@@ -496,10 +541,89 @@ impl App {
             self.ctx.open_url(egui::OpenUrl::new_tab(w));
         }
 
+        // the sessions on the other computers
+        let mut r_stop: Option<(String, String)> = None;
+        let mut r_evidence: Option<(String, String, bool)> = None;
+        for (rname, online, sess) in &others {
+            if sess.is_empty() && *online {
+                continue;
+            }
+            kit::caption(ui, &format!("{rname}（远程）"));
+            if !*online {
+                kit::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        kit::status_dot(ui, BAD, false);
+                        ui.label(RichText::new("连不上这台电脑：它的服务没开，或端口被防火墙挡住了").color(WARN));
+                    });
+                });
+                continue;
+            }
+            for s in sess {
+                kit::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        kit::status_dot(ui, GOOD, true);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.horizontal(|ui| {
+                                ui.label(bold(&s.name, 18.0));
+                                if s.busy {
+                                    kit::pill(ui, "忙碌中", WARN);
+                                }
+                                if s.dev {
+                                    kit::pill(ui, "开发模式", WARN);
+                                }
+                                if s.pictures {
+                                    kit::pill(ui, "截图", ACCENT2);
+                                }
+                            });
+                            if let Some(at) = &s.at {
+                                ui.add(egui::Label::new(RichText::new(format!("正在看  {at}")).size(13.0).color(MUTED)).truncate());
+                            }
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if kit::btn_danger(ui, "关闭").clicked() {
+                                r_stop = Some((rname.clone(), s.name.clone()));
+                            }
+                            if let Some(on) = s.evidence {
+                                if kit::btn(ui, if on { "证据 开" } else { "证据 关" }).clicked() {
+                                    r_evidence = Some((rname.clone(), s.name.clone(), !on));
+                                }
+                            }
+                        });
+                    });
+                });
+            }
+        }
+        if let Some((r, n)) = r_stop {
+            self.spawn(vec!["--remote".into(), r.clone(), "stop".into(), "--session".into(), n.clone()], vec![], &format!("关闭 {r} 上的 {n}"));
+            self.last_remote = None;
+        }
+        if let Some((r, n, on)) = r_evidence {
+            let mode = if on { "on" } else { "off" };
+            self.spawn(vec!["--remote".into(), r.clone(), "evidence".into(), mode.into(), "--session".into(), n.clone()], vec![], &format!("{r} 上 {n} 的证据记录 {mode}"));
+            self.last_remote = None;
+        }
+
         kit::caption(ui, "新建会话");
         let mut to_options = false;
         kit::card(ui, |ui| {
             ui.horizontal(|ui| {
+                if !others.is_empty() {
+                    ui.label(RichText::new("在").color(MUTED));
+                    egui::ComboBox::from_id_salt("newtarget")
+                        .width(120.0)
+                        .selected_text(self.new_target.clone().unwrap_or_else(|| "这台电脑".into()))
+                        .show_ui(ui, |ui| {
+                            if ui.selectable_label(self.new_target.is_none(), "这台电脑").clicked() {
+                                self.new_target = None;
+                            }
+                            for (n, online, _) in &others {
+                                if *online && ui.selectable_label(self.new_target.as_deref() == Some(n.as_str()), n).clicked() {
+                                    self.new_target = Some(n.clone());
+                                }
+                            }
+                        });
+                }
                 ui.label(RichText::new("名称").color(MUTED));
                 ui.add(egui::TextEdit::singleline(&mut self.cfg.name).desired_width(130.0).margin(Margin::symmetric(10, 7)));
                 ui.label(RichText::new("打开").color(MUTED));
@@ -508,8 +632,15 @@ impl App {
                 ui.add_enabled_ui(name_ok && self.exe().is_some(), |ui| {
                     if kit::btn_primary(ui, "启动").clicked() {
                         self.cfg.save();
-                        let args = vec!["open".into(), self.cfg.url.trim().to_string(), "--session".into(), self.cfg.name.trim().to_string()];
-                        self.spawn(args, self.cfg.env(), &format!("启动 {}", self.cfg.name.trim()));
+                        let mut args: Vec<String> = Vec::new();
+                        if let Some(r) = &self.new_target {
+                            args.extend(["--remote".to_string(), r.clone()]);
+                        }
+                        args.extend(["open".into(), self.cfg.url.trim().to_string(), "--session".into(), self.cfg.name.trim().to_string()]);
+                        // a session on another computer is started with that computer's own settings
+                        let env = if self.new_target.is_some() { Vec::new() } else { self.cfg.env() };
+                        self.spawn(args, env, &format!("启动 {}", self.cfg.name.trim()));
+                        self.last_remote = None;
                     }
                 });
             });
@@ -518,12 +649,16 @@ impl App {
                 ui.label(RichText::new("名称只能用字母、数字、. _ -").size(12.5).color(BAD));
             }
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("按“选项”页的设置启动").size(12.5).color(DIM));
-                for (t, c) in self.mode_pills() {
-                    kit::pill(ui, t, c);
-                }
-                if kit::btn_ghost(ui, "修改").clicked() {
-                    to_options = true;
+                if self.new_target.is_some() {
+                    ui.label(RichText::new("在那台电脑上，按它自己的设置启动").size(12.5).color(DIM));
+                } else {
+                    ui.label(RichText::new("按“选项”页的设置启动").size(12.5).color(DIM));
+                    for (t, c) in self.mode_pills() {
+                        kit::pill(ui, t, c);
+                    }
+                    if kit::btn_ghost(ui, "修改").clicked() {
+                        to_options = true;
+                    }
                 }
             });
         });
@@ -668,11 +803,8 @@ impl App {
     }
 
     fn remote_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "远程", "控制别的电脑上的浏览器，或让这台电脑被别的电脑控制。");
+        kit::page_title(ui, "远程", "添加要控制的电脑；它们的会话在“会话”页，证据在“证据”页。");
         let mut remove: Option<String> = None;
-        let mut stop: Option<(String, String)> = None;
-        let mut start: Option<(String, String, String)> = None;
-
         kit::caption(ui, "我能控制的电脑");
         if self.remotes.is_empty() {
             kit::card(ui, |ui| {
@@ -690,7 +822,10 @@ impl App {
                         ui.horizontal(|ui| {
                             ui.label(bold(&name, 18.0));
                             match &info {
-                                Some(i) if i.online => kit::pill(ui, "在线", GOOD),
+                                Some(i) if i.online => {
+                                    kit::pill(ui, "在线", GOOD);
+                                    kit::pill(ui, &format!("{} 个会话", i.sessions.len()), if i.sessions.is_empty() { MUTED } else { ACCENT });
+                                }
                                 Some(_) => kit::pill(ui, "连不上", BAD),
                                 None => kit::pill(ui, "检查中", MUTED),
                             }
@@ -707,53 +842,12 @@ impl App {
                         }
                     });
                 });
-                if let Some(i) = &info {
-                    for l in &i.sessions {
-                        let sname = l.split(':').next().unwrap_or("").to_string();
-                        ui.separator();
-                        ui.horizontal(|ui| {
-                            kit::status_dot(ui, GOOD, false);
-                            ui.label(bold(&sname, 15.5));
-                            let detail = l.split_once(": ").map(|x| x.1).unwrap_or("");
-                            let at = detail.split(", ").find_map(|p| p.strip_prefix("at "));
-                            ui.add(egui::Label::new(RichText::new(at.unwrap_or("")).size(13.0).color(MUTED)).truncate());
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if kit::btn_danger(ui, "关闭").clicked() {
-                                    stop = Some((name.clone(), sname.clone()));
-                                }
-                            });
-                        });
-                    }
-                    if i.online {
-                        ui.separator();
-                        let entry = self.r_new.entry(name.clone()).or_insert_with(|| ("default".into(), "https://example.com".into()));
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new("新会话").color(MUTED));
-                            ui.add(egui::TextEdit::singleline(&mut entry.0).desired_width(110.0).margin(Margin::symmetric(8, 6)));
-                            ui.add(egui::TextEdit::singleline(&mut entry.1).desired_width((ui.available_width() - 90.0).max(120.0)).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
-                            if kit::btn_primary(ui, "启动").clicked() {
-                                start = Some((name.clone(), entry.0.trim().to_string(), entry.1.trim().to_string()));
-                            }
-                        });
-                    }
-                }
             });
         }
         if let Some(n) = remove {
             self.spawn(vec!["remote".into(), "remove".into(), n.clone()], vec![], &format!("删除 {n}"));
             self.last_remote = None;
         }
-        if let Some((n, s)) = stop {
-            self.spawn(vec!["--remote".into(), n.clone(), "stop".into(), "--session".into(), s.clone()], vec![], &format!("关闭 {n} 上的 {s}"));
-            self.last_remote = None;
-        }
-        if let Some((n, s, u)) = start {
-            if !s.is_empty() && !u.is_empty() {
-                self.spawn(vec!["--remote".into(), n.clone(), "open".into(), u, "--session".into(), s.clone()], vec![], &format!("在 {n} 上启动 {s}"));
-                self.last_remote = None;
-            }
-        }
-
         // add one
         let mut add = false;
         kit::card(ui, |ui| {
@@ -845,11 +939,25 @@ impl App {
     }
 
     fn evidence_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "证据", "每步改变页面的操作，aib 都在本机存了截图和日志；AI 看不到。");
+        kit::page_title(ui, "证据", if self.ev_source.is_some() { "每步改变页面的操作，那台电脑上的 aib 都存了截图和日志，这里按需取来看；AI 看不到。" } else { "每步改变页面的操作，aib 都在本机存了截图和日志；AI 看不到。" });
         let mut pick_dir: Option<usize> = None;
         let mut pick_step: Option<usize> = None;
         let mut reload = false;
+        let mut new_source: Option<Option<String>> = None;
         ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("evsrc")
+                .width(170.0)
+                .selected_text(self.ev_source.clone().unwrap_or_else(|| "这台电脑".into()))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.ev_source.is_none(), "这台电脑").clicked() {
+                        new_source = Some(None);
+                    }
+                    for r in &self.remotes {
+                        if ui.selectable_label(self.ev_source.as_deref() == Some(r.name.as_str()), &r.name).clicked() {
+                            new_source = Some(Some(r.name.clone()));
+                        }
+                    }
+                });
             let label = |d: &EvDir| format!("{}  ·  {} 步", files::ago(d.started), d.steps);
             egui::ComboBox::from_id_salt("runs")
                 .width(230.0)
@@ -864,11 +972,16 @@ impl App {
             if kit::btn(ui, "刷新").clicked() {
                 reload = true;
             }
-            if kit::btn(ui, "打开文件夹").clicked() {
+            if self.ev_source.is_none() && kit::btn(ui, "打开文件夹").clicked() {
                 let p = self.dir_sel.and_then(|i| self.dirs.get(i)).map(|d| d.path.clone()).unwrap_or_else(files::evidence_root);
                 run::reveal(&p);
             }
         });
+        if let Some(src) = new_source {
+            self.ev_source = src;
+            self.dir_sel = None;
+            reload = true;
+        }
         if reload {
             self.load_evidence();
         }
@@ -877,7 +990,7 @@ impl App {
                 ui.vertical_centered(|ui| {
                     ui.add_space(14.0);
                     ui.label(bold("还没有记录", 17.0));
-                    ui.label(RichText::new("AI 用 aib 操作页面之后，这里会出现每一步的截图。").color(MUTED));
+                    ui.label(RichText::new(if self.ev_source.is_some() { "那台电脑上还没有记录，或者连不上它。" } else { "AI 用 aib 操作页面之后，这里会出现每一步的截图。" }).color(MUTED));
                     ui.add_space(14.0);
                 });
             });

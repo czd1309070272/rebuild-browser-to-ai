@@ -37,6 +37,12 @@ fn base_folder(ignore_off: bool) -> Option<PathBuf> {
     }
 }
 
+/// Where the trail of this computer is, for reading it (the server hands it to a window on another
+/// computer): the folder the environment names, else the default.
+pub fn folder_for_reading() -> PathBuf {
+    base_folder(true).unwrap_or_else(default_folder)
+}
+
 fn default_folder() -> PathBuf {
     crate::home::root().join("evidence")
 }

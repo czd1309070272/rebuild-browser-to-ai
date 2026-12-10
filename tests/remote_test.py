@@ -30,7 +30,8 @@ def wait_port(port, secs=15):
 
 
 srv_home, cli_home = tempfile.mkdtemp(), tempfile.mkdtemp()
-env_srv = dict(os.environ, AIB_HOME=srv_home, AIB_PROFILE="temp", AIB_EVIDENCE="off", AIB_DAEMON_IDLE="300")
+env_srv = dict(os.environ, AIB_HOME=srv_home, AIB_PROFILE="temp", AIB_DAEMON_IDLE="300")
+env_srv.pop("AIB_EVIDENCE", None)
 env_cli = dict(os.environ, AIB_HOME=cli_home, AIB_PROFILE="temp")
 env_cli.pop("AIB_REMOTE", None)
 
@@ -92,6 +93,20 @@ try:
     check("a session name that is a path is refused", "session name" in raw(port, {"token": TOKEN, "op": "hello", "session": "../x"}))
     check("an unknown request is refused", "unknown request" in raw(port, {"token": TOKEN, "op": "format-c", "session": "x"}))
     check("garbage is not a request", "not a request" in raw(port, "garbage"))
+
+    # the evidence trail of that computer can be read from here (and nothing else)
+    ev = json.loads(raw(port, {"token": TOKEN, "op": "evidence_runs", "session": "x"}))
+    check("the evidence runs are listed", ev.get("ok") and len(ev.get("runs", [])) >= 1, ev)
+    run = ev["runs"][0]["run"]
+    st = json.loads(raw(port, {"token": TOKEN, "op": "evidence_steps", "run": run, "session": "x"}))
+    steps = [json.loads(l) for l in st.get("text", "").splitlines() if l.strip()]
+    check("a run's steps are readable", steps and steps[0].get("tool"), st)
+    shot = next((x["shot"] for x in steps if x.get("shot")), None)
+    img = json.loads(raw(port, {"token": TOKEN, "op": "evidence_shot", "run": run, "file": shot, "session": "x"})) if shot else {}
+    check("a screenshot comes back", img.get("ok") and len(img.get("data", "")) > 200, str(img)[:100])
+    check("a path is not a run name", not json.loads(raw(port, {"token": TOKEN, "op": "evidence_steps", "run": "..", "session": "x"}))["ok"])
+    check("a path is not a screenshot name", not json.loads(raw(port, {"token": TOKEN, "op": "evidence_shot", "run": run, "file": "../../log.jsonl", "session": "x"}))["ok"])
+    check("evidence needs the token", "wrong token" in raw(port, {"op": "evidence_runs"}))
 
     # the same tools through MCP
     p = subprocess.Popen([exe, "mcp", "--remote", "pc2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env_cli)

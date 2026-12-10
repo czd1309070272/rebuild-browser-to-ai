@@ -25,7 +25,7 @@ pub fn page_title(ui: &mut Ui, title: &str, sub: &str) {
 /// A small caption above a group.
 pub fn caption(ui: &mut Ui, text: &str) {
     ui.add_space(6.0);
-    ui.label(RichText::new(text.to_uppercase()).size(11.5).color(DIM).extra_letter_spacing(1.2));
+    ui.label(RichText::new(text).size(12.5).color(DIM).extra_letter_spacing(0.6));
 }
 
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
