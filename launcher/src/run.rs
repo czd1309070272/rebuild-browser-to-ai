@@ -88,3 +88,15 @@ pub fn open_file(p: &Path) {
         reveal(p);
     }
 }
+
+/// Start `aib args` and leave it running (the server), without a console window.
+pub fn start_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
+    let mut c = Command::new(exe);
+    c.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x0800_0008); // CREATE_NO_WINDOW | DETACHED_PROCESS
+    }
+    c.spawn().map(|_| ())
+}

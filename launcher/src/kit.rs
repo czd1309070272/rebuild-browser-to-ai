@@ -181,6 +181,7 @@ pub enum Icon {
     Connect,
     Evidence,
     Logs,
+    Remote,
 }
 
 fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -205,6 +206,16 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
             p.rect_stroke(Rect::from_center_size(c + vec2(0.0, 1.0), vec2(16.0, 12.0)), CornerRadius::same(3), s, StrokeKind::Middle);
             p.circle_stroke(c + vec2(0.0, 1.0), 3.2, s);
             p.line_segment([c + vec2(-3.0, -6.0), c + vec2(3.0, -6.0)], s);
+        }
+        Icon::Remote => {
+            // three computers joined by lines
+            let (a, b, c2) = (c + vec2(0.0, -6.0), c + vec2(-7.0, 5.0), c + vec2(7.0, 5.0));
+            p.line_segment([a, b], s);
+            p.line_segment([a, c2], s);
+            p.line_segment([b, c2], s);
+            for n in [a, b, c2] {
+                p.circle_filled(n, 2.8, color);
+            }
         }
         Icon::Logs => {
             p.line_segment([c + vec2(-7.0, -5.0), c + vec2(-2.0, 0.0)], s);

@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Tab {
     Sessions,
+    Remote,
     Options,
     Connect,
     Evidence,
@@ -34,9 +35,19 @@ struct Sess {
     busy: bool,
 }
 
+/// What is known about one other computer.
+#[derive(Clone, Default)]
+struct RInfo {
+    online: bool,
+    hello: String,
+    sessions: Vec<String>,
+}
+
 enum Msg {
     Sessions(Vec<Sess>),
     Note(String),
+    Remote(String, RInfo),
+    Server(bool),
 }
 
 pub struct App {
@@ -51,6 +62,15 @@ pub struct App {
     working: usize,
     note: (String, Instant),
     copied: Option<(String, Instant)>,
+    remotes: Vec<files::RemoteRow>,
+    rinfo: HashMap<String, RInfo>,
+    last_remote: Option<Instant>,
+    r_name: String,
+    r_addr: String,
+    r_token: String,
+    r_new: HashMap<String, (String, String)>,
+    server_up: bool,
+    show_token: bool,
     skill_note: String,
     dirs: Vec<EvDir>,
     dir_sel: Option<usize>,
@@ -79,6 +99,15 @@ impl App {
             working: 0,
             note: (String::new(), Instant::now()),
             copied: None,
+            remotes: Vec::new(),
+            rinfo: HashMap::new(),
+            last_remote: None,
+            r_name: String::new(),
+            r_addr: String::new(),
+            r_token: String::new(),
+            r_new: HashMap::new(),
+            server_up: false,
+            show_token: false,
             skill_note: String::new(),
             dirs: Vec::new(),
             dir_sel: None,
@@ -94,7 +123,7 @@ impl App {
             }),
         };
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
-            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs].get(t).copied().unwrap_or(Tab::Sessions));
+            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote].get(t).copied().unwrap_or(Tab::Sessions));
         }
         if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
             // development aid: open the evidence page on this run (0 = newest)
@@ -111,6 +140,7 @@ impl App {
     fn go(&mut self, t: Tab) {
         self.tab = t;
         match t {
+            Tab::Remote => self.refresh_remotes(),
             Tab::Evidence => self.load_evidence(),
             Tab::Logs => {
                 self.logs = files::logs();
@@ -174,17 +204,50 @@ impl App {
                     self.sessions = s;
                     self.asked = true;
                 }
+                Msg::Remote(name, info) => {
+                    self.rinfo.insert(name, info);
+                }
+                Msg::Server(up) => self.server_up = up,
                 Msg::Note(n) => {
                     self.working = self.working.saturating_sub(1);
                     self.note = (n, Instant::now());
                 }
             }
         }
+        if self.tab == Tab::Remote && self.last_remote.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) {
+            self.refresh_remotes();
+        }
         // the list follows what happens outside the launcher too
         if self.last_refresh.is_none_or(|t| t.elapsed() > Duration::from_secs(3)) {
             self.refresh();
         }
         self.ctx.request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// Ask every known computer (and this one's own server) how they are, on other threads.
+    fn refresh_remotes(&mut self) {
+        self.last_remote = Some(Instant::now());
+        self.remotes = files::remotes();
+        let Some(exe) = self.exe() else { return };
+        for r in &self.remotes {
+            let (name, exe, tx, ctx) = (r.name.clone(), exe.clone(), self.tx.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let (ok, hello) = run::aib(&exe, &["remote", "ping", &name], &[]);
+                let sessions = if ok {
+                    run::aib(&exe, &["--remote", &name, "status"], &[]).1.lines().filter(|l| l.contains(": running (") || l.contains(": busy (")).map(str::to_string).collect()
+                } else {
+                    Vec::new()
+                };
+                let _ = tx.send(Msg::Remote(name, RInfo { online: ok, hello: hello.lines().next().unwrap_or("").to_string(), sessions }));
+                ctx.request_repaint();
+            });
+        }
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        let listen = files::server_info().map(|s| s.listen);
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Server(listen.is_some_and(|l| files::server_up(&l))));
+            ctx.request_repaint();
+        });
     }
 
     fn load_evidence(&mut self) {
@@ -286,6 +349,7 @@ impl eframe::App for App {
                 let n = self.sessions.len().to_string();
                 let items = [
                     (Tab::Sessions, Icon::Sessions, "会话", if self.sessions.is_empty() { None } else { Some(n.as_str()) }),
+                    (Tab::Remote, Icon::Remote, "远程", None),
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
                     (Tab::Evidence, Icon::Evidence, "证据", None),
@@ -333,6 +397,7 @@ impl eframe::App for App {
                     match self.tab {
                     Tab::Sessions => self.sessions_tab(ui),
                     Tab::Options => self.options_tab(ui),
+                    Tab::Remote => self.remote_tab(ui),
                     _ => self.connect_tab(ui),
                     }
                 });
@@ -600,6 +665,183 @@ impl App {
                 ui.label(mono(&self.skill_note, 12.0).color(MUTED));
             }
         });
+    }
+
+    fn remote_tab(&mut self, ui: &mut egui::Ui) {
+        kit::page_title(ui, "远程", "控制别的电脑上的浏览器，或让这台电脑被别的电脑控制。");
+        let mut remove: Option<String> = None;
+        let mut stop: Option<(String, String)> = None;
+        let mut start: Option<(String, String, String)> = None;
+
+        kit::caption(ui, "我能控制的电脑");
+        if self.remotes.is_empty() {
+            kit::card(ui, |ui| {
+                ui.label(RichText::new("还没有。在要被控制的电脑上运行 aib serve，把它打印的地址和令牌填在下面。").color(MUTED));
+            });
+        }
+        let rows: Vec<(String, String, u16)> = self.remotes.iter().map(|r| (r.name.clone(), r.host.clone(), r.port)).collect();
+        for (name, host, port) in rows {
+            let info = self.rinfo.get(&name).cloned();
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    kit::status_dot(ui, match &info { Some(i) if i.online => GOOD, Some(_) => BAD, None => DIM }, info.as_ref().is_some_and(|i| i.online));
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.horizontal(|ui| {
+                            ui.label(bold(&name, 18.0));
+                            match &info {
+                                Some(i) if i.online => kit::pill(ui, "在线", GOOD),
+                                Some(_) => kit::pill(ui, "连不上", BAD),
+                                None => kit::pill(ui, "检查中", MUTED),
+                            }
+                        });
+                        ui.label(mono(format!("{host}:{port}"), 12.0).color(DIM));
+                        if let Some(i) = &info {
+                            let text = if i.online { i.hello.trim_start_matches(&format!("{name}: ")).to_string() } else { "没有回应：那台电脑上的服务没开，或端口被它的防火墙挡住了".to_string() };
+                            ui.add(egui::Label::new(RichText::new(text).size(12.5).color(if i.online { MUTED } else { WARN })).truncate());
+                        }
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if kit::btn_danger(ui, "删除").clicked() {
+                            remove = Some(name.clone());
+                        }
+                    });
+                });
+                if let Some(i) = &info {
+                    for l in &i.sessions {
+                        let sname = l.split(':').next().unwrap_or("").to_string();
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            kit::status_dot(ui, GOOD, false);
+                            ui.label(bold(&sname, 15.5));
+                            let detail = l.split_once(": ").map(|x| x.1).unwrap_or("");
+                            let at = detail.split(", ").find_map(|p| p.strip_prefix("at "));
+                            ui.add(egui::Label::new(RichText::new(at.unwrap_or("")).size(13.0).color(MUTED)).truncate());
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if kit::btn_danger(ui, "关闭").clicked() {
+                                    stop = Some((name.clone(), sname.clone()));
+                                }
+                            });
+                        });
+                    }
+                    if i.online {
+                        ui.separator();
+                        let entry = self.r_new.entry(name.clone()).or_insert_with(|| ("default".into(), "https://example.com".into()));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("新会话").color(MUTED));
+                            ui.add(egui::TextEdit::singleline(&mut entry.0).desired_width(110.0).margin(Margin::symmetric(8, 6)));
+                            ui.add(egui::TextEdit::singleline(&mut entry.1).desired_width((ui.available_width() - 90.0).max(120.0)).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
+                            if kit::btn_primary(ui, "启动").clicked() {
+                                start = Some((name.clone(), entry.0.trim().to_string(), entry.1.trim().to_string()));
+                            }
+                        });
+                    }
+                }
+            });
+        }
+        if let Some(n) = remove {
+            self.spawn(vec!["remote".into(), "remove".into(), n.clone()], vec![], &format!("删除 {n}"));
+            self.last_remote = None;
+        }
+        if let Some((n, s)) = stop {
+            self.spawn(vec!["--remote".into(), n.clone(), "stop".into(), "--session".into(), s.clone()], vec![], &format!("关闭 {n} 上的 {s}"));
+            self.last_remote = None;
+        }
+        if let Some((n, s, u)) = start {
+            if !s.is_empty() && !u.is_empty() {
+                self.spawn(vec!["--remote".into(), n.clone(), "open".into(), u, "--session".into(), s.clone()], vec![], &format!("在 {n} 上启动 {s}"));
+                self.last_remote = None;
+            }
+        }
+
+        // add one
+        let mut add = false;
+        kit::card(ui, |ui| {
+            ui.label(bold("添加一台电脑", 15.5));
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut self.r_name).hint_text("名称").desired_width(110.0).margin(Margin::symmetric(8, 6)));
+                ui.add(egui::TextEdit::singleline(&mut self.r_addr).hint_text("192.168.1.20:7799").desired_width(190.0).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
+                ui.add(egui::TextEdit::singleline(&mut self.r_token).hint_text("令牌").desired_width((ui.available_width() - 90.0).max(120.0)).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
+                let ready = !self.r_name.trim().is_empty() && !self.r_addr.trim().is_empty() && !self.r_token.trim().is_empty();
+                ui.add_enabled_ui(ready, |ui| {
+                    if kit::btn_primary(ui, "添加").clicked() {
+                        add = true;
+                    }
+                });
+            });
+        });
+        if add {
+            let args = vec!["remote".into(), "add".into(), self.r_name.trim().to_string(), self.r_addr.trim().to_string(), self.r_token.trim().to_string()];
+            self.spawn(args, vec![], &format!("添加 {}", self.r_name.trim()));
+            self.r_token.clear();
+            self.last_remote = None;
+        }
+
+        // this computer as a server
+        kit::caption(ui, "让这台电脑被控制");
+        let info = files::server_info();
+        let mut serve_args: Option<(Vec<String>, &'static str)> = None;
+        let mut copy_line: Option<String> = None;
+        kit::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                kit::status_dot(ui, if self.server_up { GOOD } else { DIM }, self.server_up);
+                ui.label(bold(if self.server_up { "服务正在运行" } else { "服务没有运行" }, 16.5));
+                if let Some(i) = &info {
+                    kit::pill(ui, &format!("只允许 {}", if i.allow == "private" { "内网" } else { i.allow.as_str() }), if i.allow == "any" { BAD } else { MUTED });
+                }
+            });
+            ui.label(RichText::new("别的电脑用令牌连进来，控制这台电脑上的浏览器会话。连接没有加密，只在可信的内网里用，或走 SSH 隧道、Tailscale。").size(13.0).color(MUTED));
+            if let Some(i) = &info {
+                let port = i.listen.rsplit_once(':').map(|x| x.1).unwrap_or("7799");
+                let addr = files::lan_address().map(|ip| format!("{ip}:{port}")).unwrap_or_else(|| format!("<这台电脑的地址>:{port}"));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("令牌").color(MUTED));
+                    let shown = if self.show_token { i.token.clone() } else { "•".repeat(16) };
+                    ui.label(mono(shown, 13.0).color(TEXT));
+                    if kit::btn_ghost(ui, if self.show_token { "隐藏" } else { "显示" }).clicked() {
+                        self.show_token = !self.show_token;
+                    }
+                });
+                let line = format!("aib remote add {} {addr} {}", "pc1", i.token);
+                ui.label(RichText::new("在要控制这台电脑的那台电脑上运行：").size(13.0).color(MUTED));
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(mono(if self.show_token { line.clone() } else { format!("aib remote add pc1 {addr} ••••") }, 12.5).color(Color32::from_rgb(201, 214, 228))).truncate());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        kit::copy_button(ui, &line, &mut self.copied);
+                    });
+                });
+                copy_line = Some(line);
+            }
+            ui.horizontal(|ui| {
+                if !self.server_up && kit::btn_primary(ui, "启动服务").clicked() {
+                    serve_args = Some((vec!["serve".into()], "start"));
+                }
+                if kit::btn(ui, "开机自动启动").on_hover_text("登录 Windows 后在后台自动运行服务").clicked() {
+                    serve_args = Some((vec!["serve".into(), "--install".into()], "install"));
+                }
+                if kit::btn_ghost(ui, "取消自动启动").clicked() {
+                    serve_args = Some((vec!["serve".into(), "--uninstall".into()], "uninstall"));
+                }
+                if info.is_some() && kit::btn_ghost(ui, "换新令牌").on_hover_text("旧令牌立即失效；运行中的服务要重启才会用新令牌").clicked() {
+                    serve_args = Some((vec!["serve".into(), "--regen-token".into(), "--show".into()], "token"));
+                }
+            });
+        });
+        let _ = copy_line;
+        if let Some((args, what)) = serve_args {
+            match (what, self.exe()) {
+                ("start", Some(exe)) => {
+                    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+                    let _ = run::start_detached(&exe, &a);
+                    self.say("服务已启动（后台运行）。关闭它：任务管理器里结束 aib.exe。");
+                    self.last_remote = None;
+                }
+                _ => {
+                    self.spawn(args, vec![], match what { "install" => "设为开机自启", "uninstall" => "取消开机自启", _ => "换新令牌" });
+                    self.last_remote = None;
+                }
+            }
+        }
     }
 
     fn evidence_tab(&mut self, ui: &mut egui::Ui) {

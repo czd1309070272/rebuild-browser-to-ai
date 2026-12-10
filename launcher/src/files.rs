@@ -186,3 +186,50 @@ pub fn log_label(p: &Path) -> String {
         .unwrap_or_default();
     format!("{name}  ·  {when}")
 }
+
+// ---- other computers ----
+
+pub struct RemoteRow {
+    pub name: String,
+    pub host: String,
+    pub port: u16,
+}
+
+/// The computers this one may control (what `aib remote add` saved).
+pub fn remotes() -> Vec<RemoteRow> {
+    let v: Value = std::fs::read_to_string(local_root().join("remotes.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
+    let mut out: Vec<RemoteRow> = v
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(n, r)| Some(RemoteRow { name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()? }))
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
+}
+
+pub struct ServerInfo {
+    pub token: String,
+    pub listen: String,
+    pub allow: String,
+}
+
+/// What `aib serve` is set to (None before it ever ran).
+pub fn server_info() -> Option<ServerInfo> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(local_root().join("server.json")).ok()?).ok()?;
+    Some(ServerInfo { token: v["token"].as_str()?.to_string(), listen: v["listen"].as_str()?.to_string(), allow: v["allow"].as_str().unwrap_or("private").to_string() })
+}
+
+/// The address other computers reach this one at.
+pub fn lan_address() -> Option<String> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?; // nothing is sent: it asks the system which address it would use
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_loopback() && !ip.is_unspecified()).then(|| ip.to_string())
+}
+
+/// Is something listening on this computer at `listen` ("0.0.0.0:7799")?
+pub fn server_up(listen: &str) -> bool {
+    let port = listen.rsplit_once(':').and_then(|(_, p)| p.parse::<u16>().ok()).unwrap_or(7799);
+    std::net::TcpStream::connect_timeout(&std::net::SocketAddr::from(([127, 0, 0, 1], port)), std::time::Duration::from_millis(300)).is_ok()
+}
