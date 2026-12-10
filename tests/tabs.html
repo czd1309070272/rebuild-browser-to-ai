@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Tabs parent</title>
+<body style="font-family:sans-serif"><h1>Tabs</h1><p id="state">parent</p>
+<a href="tab_child.html?from=link" target="_blank">Blank link</a><br>
+<a href="tab_child.html?from=noopener" target="_blank" rel="noopener noreferrer">Noopener link</a><br>
+<button onclick="window.open('tab_child.html?from=open')">window.open button</button><br>
+<button onclick="setTimeout(()=>window.open('tab_child.html?from=late'),1500)">Open a tab after 1.5 s</button><br>
+<button onclick="document.getElementById('state').textContent='parent changed'">Change parent</button>
+</body>

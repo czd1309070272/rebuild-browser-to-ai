@@ -280,7 +280,7 @@ src/
 
 单元测试用 `cargo test`。
 
-回归测试在 [`tests/`](tests)：9 组 Python 脚本（命令行、MCP、开发模式、操作差分、表单、折叠、弹层与 shadow DOM、滚动、页面冻结后的恢复），用真实的 Chrome 或 Edge 对着本地测试页面跑，页面和脚本都在同一个文件夹里。一条命令全跑：
+回归测试在 [`tests/`](tests)：10 组 Python 脚本（命令行、MCP、开发模式、操作差分、表单、折叠、弹层与 shadow DOM、滚动、页面冻结后的恢复、多标签页），用真实的 Chrome 或 Edge 对着本地测试页面跑，页面和脚本都在同一个文件夹里。一条命令全跑：
 
 ```
 python tests/run_all.py target/release/aib.exe            # 全部

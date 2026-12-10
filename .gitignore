@@ -15,6 +15,9 @@
 !/tests/generic_test.py
 !/tests/scroll_rows_test.py
 !/tests/recover_test.py
+!/tests/tabs_test.py
+!/tests/tabs.html
+!/tests/tab_child.html
 !/tests/actiondiff.html
 !/tests/page2.html
 !/tests/forms.html
