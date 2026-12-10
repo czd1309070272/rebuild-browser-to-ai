@@ -1,0 +1,133 @@
+"""Controlling another computer's browsers: `aib serve` (the small server), `aib remote`, `--remote`,
+`aib mcp --remote`. The "other computer" is a second AIB_HOME on this one, reached over loopback."""
+import json, os, socket, subprocess, sys, tempfile, time
+
+exe, base = sys.argv[1], sys.argv[2]
+fails = 0
+
+
+def check(name, ok, info=""):
+    global fails
+    print(("PASS " if ok else "FAIL ") + name, "" if ok else str(info)[:400].replace("\n", " | "))
+    fails += 0 if ok else 1
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait_port(port, secs=15):
+    end = time.time() + secs
+    while time.time() < end:
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            return True
+        except OSError:
+            time.sleep(0.2)
+    return False
+
+
+srv_home, cli_home = tempfile.mkdtemp(), tempfile.mkdtemp()
+env_srv = dict(os.environ, AIB_HOME=srv_home, AIB_PROFILE="temp", AIB_EVIDENCE="off", AIB_DAEMON_IDLE="300")
+env_cli = dict(os.environ, AIB_HOME=cli_home, AIB_PROFILE="temp")
+env_cli.pop("AIB_REMOTE", None)
+
+
+def aib(*a, env=None, timeout=150):
+    r = subprocess.run([exe, *a], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env or env_cli, timeout=timeout)
+    return r.returncode, r.stdout + r.stderr
+
+
+def raw(port, msg):
+    s = socket.create_connection(("127.0.0.1", port), 5)
+    s.sendall(((msg if isinstance(msg, str) else json.dumps(msg)) + "\n").encode())
+    s.settimeout(10)
+    data = b""
+    try:
+        while not data.endswith(b"\n"):
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+    except OSError:
+        pass
+    s.close()
+    return data.decode(errors="replace")
+
+
+port, port2 = free_port(), free_port()
+TOKEN = "t0ken-for-the-test-0123456789"
+srv = subprocess.Popen([exe, "serve", "--listen", f"127.0.0.1:{port}", "--token", TOKEN], env=env_srv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+srv2 = None
+try:
+    check("the server listens", wait_port(port))
+    code, out = aib("remote", "list")
+    check("no computers to begin with", "no computers yet" in out, out)
+    code, out = aib("remote", "add", "pc2", f"127.0.0.1:{port}", TOKEN)
+    check("remote add reaches the server and says so", "added" in out and "aib server" in out, out)
+    code, out = aib("remote", "ping", "pc2")
+    check("remote ping", code == 0 and "aib server" in out and " ms" in out, out)
+    code, out = aib("remote", "add", "bad", f"127.0.0.1:{port}", "not-the-token")
+    check("a wrong token is refused", "wrong token" in out, out)
+    aib("remote", "remove", "bad")
+
+    code, out = aib("--remote", "pc2", "open", f"{base}/forms.html", "--session", "rt")
+    check("open on the other computer", code == 0 and "Form test" in out, out)
+    code, out = aib("--remote", "pc2", "type", "1", "hello remote", "--session", "rt")
+    check("type on the other computer", 'value="hello remote"' in out, out)
+    code, out = aib("--remote", "pc2", "status")
+    check("remote status lists its sessions", "rt: running" in out, out)
+    code, out = aib("status")
+    check("this computer has no session of its own", "no aib session is running" in out, out)
+    check("the session lives in the server's home", os.path.exists(os.path.join(srv_home, "daemon", "rt.json")) and not os.path.exists(os.path.join(cli_home, "daemon", "rt.json")))
+    code, out = aib("--remote", "pc2", "console", "--session", "rt")
+    check("development commands stay off there", code != 0 and "development" in out.lower(), out)
+    code, out = aib("--remote", "pc2", "evidence", "off", "--session", "rt")
+    check("other tools work too", code == 0 and "evidence" in out, out)
+
+    # not an `aib` client: the door itself
+    check("a request without the token is refused", "wrong token" in raw(port, {"op": "hello"}))
+    check("a session name that is a path is refused", "session name" in raw(port, {"token": TOKEN, "op": "hello", "session": "../x"}))
+    check("an unknown request is refused", "unknown request" in raw(port, {"token": TOKEN, "op": "format-c", "session": "x"}))
+    check("garbage is not a request", "not a request" in raw(port, "garbage"))
+
+    # the same tools through MCP
+    p = subprocess.Popen([exe, "mcp", "--remote", "pc2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env_cli)
+
+    def rpc(i, method, params=None):
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}) + "\n")
+        p.stdin.flush()
+        return json.loads(p.stdout.readline())
+
+    rpc(1, "initialize", {"protocolVersion": "2025-06-18"})
+    tools = rpc(2, "tools/list")["result"]["tools"]
+    check("mcp lists the tools", any(t["name"] == "open" for t in tools), [t["name"] for t in tools][:5])
+    r = rpc(3, "tools/call", {"name": "open", "arguments": {"url": f"{base}/forms.html"}})["result"]
+    text = r["content"][0]["text"]
+    check("mcp open runs on the other computer", "Form test" in text and not r.get("isError"), text)
+    p.stdin.close()
+    p.wait(timeout=10)
+
+    code, out = aib("--remote", "pc2", "stop", "--session", "rt")
+    check("stop a remote session", "stopped" in out, out)
+    code, out = aib("--remote", "pc2", "stop", "--all")
+    code, out = aib("--remote", "pc2", "status")
+    check("nothing is left running there", "no aib session is running" in out, out)
+
+    # an allow list that does not include this computer: the connection is dropped
+    srv2 = subprocess.Popen([exe, "serve", "--listen", f"127.0.0.1:{port2}", "--token", TOKEN, "--allow", "10.9.0.0/16"], env=dict(env_srv, AIB_HOME=tempfile.mkdtemp()), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    check("the second server listens", wait_port(port2))
+    code, out = aib("remote", "add", "walled", f"127.0.0.1:{port2}", TOKEN)
+    check("an address outside --allow gets no answer", "did not answer" in out or "closed" in out, out)
+
+    code, out = aib("remote", "remove", "pc2")
+    code, out = aib("--remote", "pc2", "status")
+    check("an unknown computer name says how to add one", code != 0 and "aib remote add" in out, out)
+finally:
+    for pr in (srv, srv2):
+        if pr:
+            pr.kill()
+
+print("ALL PASS" if not fails else "FAILED")

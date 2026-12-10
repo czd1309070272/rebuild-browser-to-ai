@@ -279,10 +279,12 @@ impl Runner {
     }
 }
 
-pub async fn serve() -> Result<()> {
+/// With `remote`, the tools run in the browsers of that other computer (its `aib serve`) instead of
+/// a browser of this one; the tool list and the replies are the same.
+pub async fn serve(remote: Option<crate::cli::remote::Remote>) -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
-    let mut runner = Runner::new().await;
+    let mut runner = if remote.is_none() { Some(Runner::new().await) } else { None };
 
     while let Some(line) = lines.next_line().await? {
         if line.trim().is_empty() {
@@ -304,7 +306,11 @@ pub async fn serve() -> Result<()> {
             "tools/call" => {
                 let name = req["params"]["name"].as_str().unwrap_or("").to_string();
                 let args = req["params"]["arguments"].clone();
-                let o = runner.run(&name, &args).await;
+                let o = match (runner.as_mut(), remote.as_ref()) {
+                    (Some(r), _) => r.run(&name, &args).await,
+                    (None, Some(rem)) => forward(rem, &name, &args).await,
+                    (None, None) => Runner::quick(&name, &args, false, "no browser".into()),
+                };
                 let res = if let Some(img) = &o.picture {
                     use base64::Engine;
                     let data = base64::engine::general_purpose::STANDARD.encode(img);
@@ -329,13 +335,28 @@ pub async fn serve() -> Result<()> {
         out.write_all(format!("{msg}\n").as_bytes()).await?;
         out.flush().await?;
 
-        if let Some(o) = &done {
-            runner.after(o).await;
+        if let (Some(o), Some(r)) = (&done, runner.as_mut()) {
+            r.after(o).await;
         }
     }
 
-    runner.close().await;
+    if let Some(mut r) = runner {
+        r.close().await;
+    }
     Ok(())
+}
+
+/// One tool call on another computer.
+async fn forward(rem: &crate::cli::remote::Remote, name: &str, args: &Value) -> Outcome {
+    let session = std::env::var("AIB_SESSION").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "default".into());
+    let t = Instant::now();
+    let wait = if name == "steps" { Duration::from_secs(200) } else { Duration::from_secs(130) };
+    let mut o = match crate::cli::remote::call(rem, &session, json!({"op": "call", "name": name, "args": args}), wait).await {
+        Ok(v) => Runner::quick(name, args, v["ok"].as_bool() == Some(true), v["text"].as_str().unwrap_or("").to_string()),
+        Err(e) => Runner::quick(name, args, false, e.to_string()),
+    };
+    o.ms = t.elapsed().as_millis();
+    o
 }
 
 /// How long a verification page gets to let a real browser through by itself.

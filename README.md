@@ -150,6 +150,36 @@ aib login https://example.com/
 - **页面冻结后自动恢复。** 页面死循环、浏览器崩溃或被关掉时，这一步会报错，浏览器被关闭；下一条命令自动起一个新浏览器，回到冻结前的那一页，cookie、已输入的字段、选择、滚动位置都放回去，回复开头说明做了什么。点击、输入这类按编号操作的命令不会在新页面上执行（编号是新的），回复里是新页面的内容，从中重新选。
 - **动画走完再动。** 页面自己的有限动画和过渡（菜单滑入、对话框淡入）还在播放时，操作后的等待会等它们结束（最多 0.7 秒），避免在半路点击、取页面。无限动画（转圈）不等。
 
+## 控制另一台电脑的浏览器（`aib serve` / `--remote`）
+
+在要被控制的电脑上装一个小服务端，本机用同样的命令去控制它的浏览器。
+
+**被控制的电脑**（需要装有 Chrome 或 Edge，和 `aib.exe`）：
+
+```
+aib serve --install      # 开机自启（登录后在后台跑），同时给出防火墙提示
+aib serve                # 现在就前台启动，窗口里会打印令牌和连接命令
+aib serve --show         # 只看令牌和连接命令，不启动
+```
+
+也可以把 `aib.exe` 和 [`scripts/install-aib-server.ps1`](scripts/install-aib-server.ps1) 放在一起，在那台电脑上运行这个脚本：复制到 `~\.aib\bin`、设为开机自启并立刻启动，不需要管理员权限。默认监听 `0.0.0.0:7799`，必须带令牌，只接受内网地址（`--allow private`：10.x、172.16-31.x、192.168.x、本机、Tailscale 的 100.64.x）；`--allow 192.168.1.0/24,203.0.113.7` 限定得更窄，`--allow any` 不限（不建议）。`--listen`、`--token` 可改；`--regen-token` 换一个新令牌。
+
+**控制它的电脑**：
+
+```
+aib remote add pc2 192.168.1.20:7799 <令牌>     # 服务端启动时会打印这一行
+aib --remote pc2 open https://example.com        # 之后和本机一样用，浏览器在 pc2 上
+aib --remote pc2 status | aib --remote pc2 stop --all
+aib mcp --remote pc2                              # MCP 也一样：Claude 控制的是 pc2 的浏览器
+aib remote list | remove pc2 | ping pc2
+```
+
+说明：
+- 服务端只是一道带令牌的门：它把请求交给那台电脑自己的会话（没有就启动一个），别的什么都碰不到。开发模式、截图模式取决于服务端启动时的环境变量（`AIB_DEV`、`AIB_VISION`）；写文件的命令（`media --save-to`、`export-test`）写在**那台电脑**上。
+- **连接没有加密**：令牌和页面文字在局域网里能被抓包看到。可信的内网问题不大；要更稳就走 SSH 隧道或 Tailscale，`aib remote add` 指向隧道的地址即可。
+- 拿到令牌的人可以控制那台电脑上浏览器会话里的一切（包括保存的登录），所以只在你要用的时候开，令牌不要外传，用不到时 `aib serve --uninstall` 并关掉进程。
+- 观察页和证据记录都在被控制的那台电脑上。
+
 ## 启动器（`aib-launcher.exe`）
 
 不想敲命令时用的窗口：双击 `aib-launcher.exe`（和 `aib.exe` 放在同一个文件夹里，或在“接入”页填 aib 的路径）。它是 `aib` 命令行的图形外壳，所有操作都通过 `aib` 命令完成，不会和命令行行为不一致。
@@ -265,6 +295,7 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 | `AIB_DASHBOARD_PORT` | 观察页端口，或 `off` |
 | `AIB_SESSION` | 命令行的会话名（默认 `default`），等同 `--session` |
 | `AIB_DAEMON_IDLE` | 命令行后台进程空闲多少秒后退出（默认 1800） |
+| `AIB_REMOTE` | 默认控制哪台电脑（`aib remote add` 起的名字），等于每条命令加 `--remote` |
 | `AIB_HOME` | aib 存会话（端口、日志）和证据的根目录，默认 `%USERPROFILE%\.aib` |
 | `AIB_EVIDENCE` | `off`，或证据记录的目录 |
 

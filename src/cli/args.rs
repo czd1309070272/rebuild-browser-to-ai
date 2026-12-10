@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub const COMMANDS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
-    "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "daemon", "help",
+    "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "serve", "remote", "daemon", "help",
 ];
 
 /// Tools only development mode (`AIB_DEV=1`) provides.
@@ -59,6 +59,10 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
   aib evidence [on|off|status]    the evidence trail: a screenshot and a log line per step, saved for the user (never shown to you); on by default
   aib status | aib stop [--all]   running sessions; close a session's browser
+  aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--install|--uninstall|--show|--regen-token]
+                                  on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
+  aib remote add <name> <host[:port]> <token> | list | remove <name> | ping <name>   the computers this one may control
+  --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
 
 Development mode (the session must be started with AIB_DEV=1; for testing your own web app):
   aib console [--level error|warning|all] [--contains T] [--new] [--limit N]
@@ -83,7 +87,7 @@ wait-for and fill take --testid X | --css X | --text X | --role X [--kind K] [--
   aib click --text Save        aib type \"me@example.com\" --role textbox --text Email --submit
   aib fill --fields '[{\"target\":{\"text\":\"Email\"},\"value\":\"me@example.com\"}]'
 
-Options: --session NAME (or AIB_SESSION; each session has its own browser), --budget N (characters per page of output).
+Options: --session NAME (or AIB_SESSION; each session has its own browser), --budget N (characters per page of output), --remote NAME.
 The browser stays open between commands and closes after 30 minutes without one (AIB_DAEMON_IDLE=<seconds>).
 Also: aib <url> [--json] (one-shot), aib mcp (MCP server), aib login [url], aib clear [site] [--yes].
 ";
@@ -254,6 +258,15 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("overwrite", "overwrite", On),
         o("clear", "clear", On),
     ];
+    static SERVE: &[Opt] = &[
+        o("listen", "listen", Str),
+        o("token", "token", Str),
+        o("allow", "allow", Str),
+        o("install", "install", On),
+        o("uninstall", "uninstall", On),
+        o("show", "show", On),
+        o("regen-token", "regen-token", On),
+    ];
     static FILL: &[Opt] = &[o("fields", "", Str)]; // a JSON list, read by hand
     match cmd {
         "read" => (READ, false),
@@ -275,6 +288,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "visual-diff" => (VISUAL_DIFF, false),
         "export-test" => (EXPORT, false),
         "fill" => (FILL, false),
+        "serve" => (SERVE, false),
         _ => (NONE, false),
     }
 }
@@ -301,7 +315,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Result<Parsed> {
             continue;
         }
         let key = a.trim_start_matches('-');
-        if matches!(key, "session" | "budget") {
+        if matches!(key, "session" | "budget" | "remote") {
             let v = it.next().ok_or_else(|| anyhow!("--{key} needs a value"))?;
             p.val.insert(key.to_string(), v.clone());
             continue;
@@ -312,7 +326,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Result<Parsed> {
             if target {
                 known.extend(TARGET.iter().map(|o| o.flag));
             }
-            known.extend(["session", "budget"]);
+            known.extend(["session", "budget", "remote"]);
             bail!("{cmd}: unknown option --{key} (it takes: {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(" "));
         };
         match opt.kind {

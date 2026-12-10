@@ -9,6 +9,7 @@
 //! Development mode (`AIB_DEV=1`) is decided when the background process starts, as for the MCP server.
 
 mod args;
+pub mod remote;
 
 use crate::mcp::Runner;
 use anyhow::{Result, anyhow, bail};
@@ -67,7 +68,7 @@ fn dev_env() -> bool {
 /// are moved behind the command when a page command follows them.
 pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
     let mut i = 0;
-    while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget") {
+    while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget" | "--remote") {
         i += 2;
     }
     if i == 0 || !args.get(i).is_some_and(|c| is_command(c)) {
@@ -111,6 +112,12 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     let p = parse(cmd, &args[1..])?;
+    // another computer's browsers: `--remote NAME` or AIB_REMOTE (not for the commands that manage this one)
+    if !matches!(cmd, "serve" | "remote" | "daemon" | "help") {
+        if let Some(r) = p.val.get("remote").cloned().or_else(|| std::env::var("AIB_REMOTE").ok().filter(|s| !s.is_empty())) {
+            let _ = REMOTE_TARGET.set(remote::find(&r)?);
+        }
+    }
     let name = p.val.get("session").cloned().or_else(|| std::env::var("AIB_SESSION").ok().filter(|s| !s.is_empty())).unwrap_or_else(|| "default".into());
     if !valid_name(&name) {
         bail!("a session name is letters, digits, . _ - (at most 40), got {name:?}");
@@ -121,13 +128,15 @@ pub async fn run(args: Vec<String>) -> Result<()> {
             Ok(())
         }
         "daemon" => daemon(&name).await,
+        "serve" => remote::serve_cmd(&p).await,
+        "remote" => remote::remote_cmd(&p).await,
         "status" => status().await,
         "stop" => stop(&name, p.on.contains("all")).await,
         _ => {
             let (tool, targs) = build(cmd, &p)?;
             // No point starting a browser for a command that needs development mode: the process
             // would start without it.
-            if (is_dev_command(cmd) || uses_target(&targs)) && !dev_env() && read_state(&name).is_none() {
+            if (is_dev_command(cmd) || uses_target(&targs)) && !dev_env() && read_state(&name).is_none() && REMOTE_TARGET.get().is_none() {
                 bail!("{cmd} is a development-mode command: start the session with AIB_DEV=1 (for example `AIB_DEV=1 aib open <url>`; in PowerShell `$env:AIB_DEV=1` first)");
             }
             let cwd = std::env::current_dir().ok().map(|c| c.to_string_lossy().into_owned());
@@ -170,7 +179,13 @@ async fn connect(name: &str, spawn: bool) -> Result<(TcpStream, String)> {
     bail!("the aib background process did not start (see {})", state_dir().join(format!("{name}.log")).display())
 }
 
+/// The other computer this command line talks to (`--remote NAME` or `AIB_REMOTE`), if any.
+static REMOTE_TARGET: std::sync::OnceLock<remote::Remote> = std::sync::OnceLock::new();
+
 async fn request(name: &str, mut req: Value, spawn: bool, wait: Duration) -> Result<Value> {
+    if let Some(r) = REMOTE_TARGET.get() {
+        return remote::call(r, name, req, wait).await;
+    }
     let (sock, token) = connect(name, spawn).await?;
     req["token"] = json!(token);
     let (rd, mut wr) = sock.into_split();
@@ -241,33 +256,50 @@ fn session_names() -> Vec<String> {
     names
 }
 
-async fn status() -> Result<()> {
-    let mut any = false;
+/// One line per running session of this computer: "name: running (...)" or "name: busy (...)".
+pub(crate) async fn status_lines() -> Vec<String> {
+    let mut out = Vec::new();
     for n in session_names() {
         match request(&n, json!({"op": "ping"}), false, Duration::from_secs(5)).await {
-            Ok(r) if r["ok"].as_bool() == Some(true) => {
-                any = true;
-                println!("{n}: running ({})", r["text"].as_str().unwrap_or(""));
-            }
+            Ok(r) if r["ok"].as_bool() == Some(true) => out.push(format!("{n}: running ({})", r["text"].as_str().unwrap_or(""))),
             // The process is there (it took the connection) but is starting up or busy with a command
             // and answers one request at a time: it is alive, so its file must stay, or the next
             // command could no longer find it (a window that polls `status` would orphan sessions).
-            Err(e) if e.to_string().contains("did not answer") => {
-                any = true;
-                println!("{n}: busy (starting, or still working on a command)");
-            }
+            Err(e) if e.to_string().contains("did not answer") => out.push(format!("{n}: busy (starting, or still working on a command)")),
             _ => {
                 let _ = std::fs::remove_file(state_dir().join(format!("{n}.json")));
             }
         }
     }
-    if !any {
+    out
+}
+
+async fn status() -> Result<()> {
+    let lines = match REMOTE_TARGET.get() {
+        Some(r) => {
+            let v = remote::call(r, "default", json!({"op": "sessions"}), Duration::from_secs(30)).await?;
+            if v["ok"].as_bool() != Some(true) {
+                bail!("{}", v["text"].as_str().unwrap_or("the server refused"));
+            }
+            v["text"].as_str().unwrap_or("").lines().map(str::to_string).collect()
+        }
+        None => status_lines().await,
+    };
+    if lines.is_empty() {
         println!("no aib session is running");
+    }
+    for l in lines {
+        println!("{l}");
     }
     Ok(())
 }
 
 async fn stop(name: &str, all: bool) -> Result<()> {
+    if let Some(r) = REMOTE_TARGET.get() {
+        let v = remote::call(r, name, json!({"op": if all { "stop_all" } else { "stop" }}), Duration::from_secs(60)).await?;
+        println!("{}", if all { v["text"].as_str().unwrap_or("").to_string() } else { format!("{name}: {}", v["text"].as_str().unwrap_or("stopped")) });
+        return Ok(());
+    }
     let names: Vec<String> = if all { session_names() } else { vec![name.to_string()] };
     let mut stopped = 0;
     for n in &names {
