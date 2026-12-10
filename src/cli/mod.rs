@@ -252,6 +252,13 @@ async fn status() -> Result<()> {
                 any = true;
                 println!("{n}: running ({})", r["text"].as_str().unwrap_or(""));
             }
+            // The process is there (it took the connection) but is starting up or busy with a command
+            // and answers one request at a time: it is alive, so its file must stay, or the next
+            // command could no longer find it (a window that polls `status` would orphan sessions).
+            Err(e) if e.to_string().contains("did not answer") => {
+                any = true;
+                println!("{n}: busy (starting, or still working on a command)");
+            }
             _ => {
                 let _ = std::fs::remove_file(state_dir().join(format!("{n}.json")));
             }

@@ -22,6 +22,11 @@ def default_exe():
     return os.environ.get("AIB_EXE") or os.path.join(ROOT, "target", "release", name)
 
 
+def running_sessions(exe):
+    r = subprocess.run([exe, "status"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return {l.split(":")[0] for l in r.stdout.splitlines() if ": running (" in l or ": busy (" in l}
+
+
 def serve():
     class Quiet(SimpleHTTPRequestHandler):
         def __init__(self, *a, **k):
@@ -53,6 +58,7 @@ def main():
         print(f"usage: python tests/run_all.py [aib binary] [{'|'.join(SUITES)}] (binary: {exe}, exists: {os.path.isfile(exe)})")
         return 2
     srv, base = serve()
+    sessions_before = running_sessions(exe)
     env = dict(os.environ, AIB_PROFILE="temp", AIB_EVIDENCE=os.path.join(HERE, "_evidence"))
     failed = []
     for name in suites:
@@ -68,7 +74,9 @@ def main():
         if not ok:
             failed.append(name)
             print("\n".join("     " + l for l in (bad or out.splitlines()[-8:])[:12]))
-    subprocess.run([exe, "stop", "--all"], capture_output=True, env=env)  # nothing of ours is left running
+    # stop what the suites left running, and only that: sessions that were there before are someone else's
+    for name in running_sessions(exe) - sessions_before:
+        subprocess.run([exe, "stop", "--session", name], capture_output=True, env=env)
     srv.shutdown()
     print(f"\n{len(suites) - len(failed)}/{len(suites)} suites passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0

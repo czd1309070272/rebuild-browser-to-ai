@@ -28,6 +28,8 @@ struct Sess {
     pictures: bool,
     watch: Option<String>,
     evidence: Option<bool>,
+    /// not answering for a moment: starting up, or in the middle of a command
+    busy: bool,
 }
 
 enum Msg {
@@ -56,8 +58,8 @@ pub struct App {
     logs: Vec<PathBuf>,
     log_sel: Option<usize>,
     log_text: String,
-    // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] saves this window's own picture and exits
-    shot: Option<(PathBuf, u32)>,
+    // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
+    shot: Option<(PathBuf, Instant, f32, bool)>,
 }
 
 impl App {
@@ -84,7 +86,10 @@ impl App {
             logs: Vec::new(),
             log_sel: None,
             log_text: String::new(),
-            shot: std::env::var_os("AIB_LAUNCHER_SHOT").map(|p| (PathBuf::from(p), 0)),
+            shot: std::env::var_os("AIB_LAUNCHER_SHOT").map(|p| {
+                let secs = std::env::var("AIB_LAUNCHER_SHOT_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5);
+                (PathBuf::from(p), Instant::now(), secs, false)
+            }),
         };
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
             app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs].get(t).copied().unwrap_or(Tab::Sessions));
@@ -147,7 +152,15 @@ impl App {
     fn pump(&mut self) {
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Sessions(s) => {
+                Msg::Sessions(mut s) => {
+                    // a busy session keeps what was known about it
+                    for n in s.iter_mut().filter(|n| n.busy) {
+                        if let Some(old) = self.sessions.iter().find(|o| o.name == n.name) {
+                            let busy = n.busy;
+                            *n = old.clone();
+                            n.busy = busy;
+                        }
+                    }
                     self.sessions = s;
                     self.asked = true;
                 }
@@ -192,11 +205,10 @@ impl App {
         self.textures.get(path).cloned().flatten()
     }
 
-    /// The development aid above: after a moment, ask for a picture of this window and save it.
-    fn take_picture(&mut self, ctx: &egui::Context) {
-        let Some((path, frames)) = self.shot.as_mut() else { return };
-        *frames += 1;
-        if *frames == 40 {
+        fn take_picture(&mut self, ctx: &egui::Context) {
+        let Some((path, started, secs, sent)) = self.shot.as_mut() else { return };
+        if !*sent && started.elapsed().as_secs_f32() >= *secs {
+            *sent = true;
             let (path, c2) = (path.clone(), ctx.clone());
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::ScreenshotCallback::new(move |img| {
                 let [w, h] = img.resolution();
@@ -204,7 +216,6 @@ impl App {
                 c2.send_viewport_cmd(egui::ViewportCommand::Close);
             })));
         }
-        ctx.request_repaint();
     }
 
     fn mode_pills(&self) -> Vec<(&'static str, Color32)> {
@@ -225,6 +236,10 @@ fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
     let (_, out) = run::aib(exe, &["status"], &[]);
     out.lines()
         .filter_map(|l| {
+            // a session that is starting or in the middle of a command does not answer for a moment
+            if let Some((name, _)) = l.split_once(": busy (") {
+                return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, evidence: None, busy: true });
+            }
             let (name, rest) = l.split_once(": running (")?;
             let rest = rest.trim_end_matches(')');
             let parts: Vec<&str> = rest.split(", ").collect();
@@ -239,6 +254,7 @@ fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
                     "evidence off" => Some(false),
                     _ => None,
                 }),
+                busy: false,
             })
         })
         .collect()
@@ -352,6 +368,9 @@ impl App {
                         ui.spacing_mut().item_spacing.y = 4.0;
                         ui.horizontal(|ui| {
                             ui.label(bold(&s.name, 18.0));
+                            if s.busy {
+                                kit::pill(ui, "忙碌中", WARN);
+                            }
                             if s.dev {
                                 kit::pill(ui, "开发模式", WARN);
                             }
@@ -360,7 +379,7 @@ impl App {
                             }
                         });
                         let w = s.watch.as_deref().map(|w| w.trim_start_matches("http://")).unwrap_or("");
-                        ui.label(mono(format!("pid {}   {}", s.pid, w), 12.0).color(DIM));
+                        ui.label(mono(if s.pid.is_empty() { "正在启动，或在执行命令".to_string() } else { format!("pid {}   {}", s.pid, w) }, 12.0).color(DIM));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::btn_danger(ui, "关闭").clicked() {
