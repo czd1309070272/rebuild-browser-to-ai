@@ -18,3 +18,15 @@ jobs:
         run: cargo build --release
       - name: Regression suites (a real browser, local fixture pages)
         run: python tests/run_all.py target/release/aib.exe
+
+  launcher:
+    # the launcher window (launcher/) is its own crate with heavy window libraries: build it, nothing more
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: launcher
+      - name: Build the launcher
+        run: cargo build --release
+        working-directory: launcher

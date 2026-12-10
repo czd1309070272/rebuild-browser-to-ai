@@ -35,3 +35,4 @@
 !/tests/data.json
 !/tests/ok.json
 /target-base
+/launcher/target*

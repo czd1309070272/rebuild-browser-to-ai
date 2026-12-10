@@ -68,6 +68,20 @@ impl Runner {
         Self { session: None, dash, evidence, evidence_on, announced: false, checkpoint: None, recover: None }
     }
 
+    /// What `aib status` and the launcher show about this process, after the pid: the watch page,
+    /// the evidence trail, the picture view.
+    pub fn status_text(&self) -> String {
+        let mut s = String::new();
+        if let Some(d) = &self.dash {
+            s.push_str(&format!(", watch http://127.0.0.1:{}", d.lock().unwrap().port));
+        }
+        s.push_str(if self.evidence_on { ", evidence on" } else { ", evidence off" });
+        if crate::vision::enabled() {
+            s.push_str(", pictures on");
+        }
+        s
+    }
+
     fn quick(name: &str, args: &Value, ok: bool, text: String) -> Outcome {
         Outcome { ok, text, picture: None, ms: 0, seq: None, info: (name.to_string(), args.clone(), ok, 0) }
     }

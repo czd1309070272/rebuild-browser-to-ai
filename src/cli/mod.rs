@@ -380,7 +380,7 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
     }
     match req["op"].as_str().unwrap_or("") {
         "ping" => {
-            reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" })})).await;
+            reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" }, runner.status_text())})).await;
             false
         }
         "stop" => {
