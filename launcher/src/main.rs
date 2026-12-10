@@ -7,6 +7,7 @@
 mod app;
 mod config;
 mod files;
+mod kit;
 mod run;
 mod theme;
 
