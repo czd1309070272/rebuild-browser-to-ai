@@ -1,0 +1,50 @@
+import json, re, subprocess, sys, time
+exe, base = sys.argv[1], sys.argv[2]
+p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+n = 0
+def rpc(method, params=None, notify=False):
+    global n
+    msg = {"jsonrpc": "2.0", "method": method}
+    if params is not None: msg["params"] = params
+    if not notify: n += 1; msg["id"] = n
+    p.stdin.write(json.dumps(msg) + "\n"); p.stdin.flush()
+    return None if notify else json.loads(p.stdout.readline())
+def tool(name, **a):
+    t = time.time(); r = rpc("tools/call", {"name": name, "arguments": a})["result"]
+    return r["content"][0]["text"], int((time.time()-t)*1000), r.get("isError", False)
+def url(t): return next((l for l in t.splitlines() if l.startswith("http")), "?")
+ok = True
+def check(label, cond, detail=""):
+    global ok; ok &= bool(cond); print(("PASS " if cond else "FAIL ") + label, detail)
+rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}})
+rpc("notifications/initialized", notify=True)
+
+t, ms, _ = tool("open", url=base + "/generic.html")
+ids = lambda pat: int(re.search(pat, t).group(1))
+check("duplicate links to same href collapse to one element", len(re.findall(r"\(/item/1\)", t)) == 1 and "Item one title" in t, re.findall(r".*item one.*", t, re.I)[:1])
+link, btn, q = ids(r"\[(\d+) Open in new tab\]"), ids(r"\[(\d+) button: Open by script\]"), ids(r'\[(\d+) input text name="q"')
+
+t2, ms, _ = tool("click", id=link)
+check("target=_blank link: new tab followed", "popup.html?from=link" in url(t2) and "opened with ?from=link" in t2, f"{ms}ms {url(t2)}")
+check("output says it switched to a new tab", t2.startswith("(opened in a new tab: now on tab 2 of 2"), t2.splitlines()[0][:90])
+tabs, _, _ = tool("tab", action="list"); check("tab list shows 2 tabs", len(re.findall(r"^[* ] \d+\.", tabs, re.M)) == 2, tabs.replace("\n", " | "))
+t3, _, _ = tool("tab", action="switch", index=1); check("switch back to tab 1", "generic.html" in url(t3), url(t3))
+t = t3
+t4, ms, _ = tool("click", id=btn)
+check("window.open from script: new tab followed", "from=button" in url(t4), f"{ms}ms {url(t4)}")
+tool("tab", action="switch", index=1)
+t5, ms, _ = tool("type", id=q, text="hello", submit=True)
+check("form target=_blank submitted with Enter: new tab followed", "q=hello" in url(t5), f"{ms}ms {url(t5)}")
+tabs, _, _ = tool("tab", action="list"); print(tabs)
+t6, _, e = tool("tab", action="close", index=2); check("close a tab", not e, url(t6))
+t7, _, _ = tool("tab", action="switch", index=1)
+check("lazy content absent before scrolling", "Comment A" not in t7)
+t8, ms, _ = tool("scroll", direction="bottom")
+check("scroll triggers lazy loading and returns the viewport page", "Comment A: great post" in t8, f"{ms}ms")
+print(t8.splitlines()[0][:120])
+t9, ms, _ = tool("scroll", direction="top"); check("scroll top returns top page", "Generic behaviours" in t9)
+t, _, _ = tool("open", url=base + "/dialog.html")
+t, _, _ = tool("click", id=int(re.search(r"\[(\d+) button: Open shadow dialog\]", t).group(1)))
+check("modal dialog inside a 0x0 shadow host is readable", "Shadow search" in t)
+p.stdin.close(); p.wait(timeout=30)
+print("ALL PASS" if ok else "SOME FAILED")

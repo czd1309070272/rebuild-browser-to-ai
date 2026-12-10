@@ -278,7 +278,16 @@ src/
 
 ## 测试
 
-单元测试用 `cargo test`。端到端测试是一组用 Python 通过 stdio 驱动 `aib mcp`、对着本地测试页面跑的脚本，没有放进这个仓库。
+单元测试用 `cargo test`。
+
+回归测试在 [`tests/`](tests)：9 组 Python 脚本（命令行、MCP、开发模式、操作差分、表单、折叠、弹层与 shadow DOM、滚动、页面冻结后的恢复），用真实的 Chrome 或 Edge 对着本地测试页面跑，页面和脚本都在同一个文件夹里。一条命令全跑：
+
+```
+python tests/run_all.py target/release/aib.exe            # 全部
+python tests/run_all.py target/release/aib.exe fold_test   # 只跑一组
+```
+
+脚本自己起一个本地静态服务、用临时浏览器配置，结束时关掉自己的会话；任何一组不是 `ALL PASS` 就以非零码退出。`.github/workflows/ci.yml` 在每次推送和拉取请求时跑 `cargo test` 加这套回归（Windows 运行器，自带 Chrome 和 Edge）。`tests/` 里其他探针、基准和访问真实网站的脚本只在本机，不进仓库。
 
 ## 安全原则
 

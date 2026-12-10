@@ -2,6 +2,33 @@
 /target-dev
 # local MCP client config (holds a machine-specific path)
 /.mcp.json
-# end-to-end tests and their scratch output stay local
-/tests
+# end-to-end tests: only the regression suites (see tests/run_all.py) and their fixtures are tracked;
+# the probes, benchmarks, live-site checks and scratch output stay local
+/tests/*
+!/tests/run_all.py
+!/tests/cli_test.py
+!/tests/cli_dev_test.py
+!/tests/actiondiff_test.py
+!/tests/forms_test.py
+!/tests/fold_test.py
+!/tests/gaps_test.py
+!/tests/generic_test.py
+!/tests/scroll_rows_test.py
+!/tests/recover_test.py
+!/tests/actiondiff.html
+!/tests/page2.html
+!/tests/forms.html
+!/tests/devpage.html
+!/tests/fold.html
+!/tests/bodypage.html
+!/tests/gapspage.html
+!/tests/idbpage.html
+!/tests/visualpage.html
+!/tests/dialog.html
+!/tests/generic.html
+!/tests/popup.html
+!/tests/flights.html
+!/tests/freeze.html
+!/tests/data.json
+!/tests/ok.json
 /target-base

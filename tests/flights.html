@@ -1,0 +1,31 @@
+<!doctype html><meta charset="utf-8"><title>Flights Shanghai to Beijing</title>
+<style>
+body{font-family:sans-serif;margin:0}
+header{background:#06c;color:#fff;padding:8px}header a{color:#fff;margin-right:12px}
+.results{padding:12px}
+.card{display:flex;align-items:center;gap:16px;border:1px solid #ccc;margin:6px 0;padding:8px}
+.card .al{width:120px}.card .t{width:90px}.card .p{width:80px;font-weight:bold}
+.card button{padding:6px 14px}
+</style>
+<header><a href="/">Home</a><a href="/hotels">Hotels</a><a href="/trains">Trains</a><a href="/help">Help</a><a href="/login">Sign in</a></header>
+<div class="results">
+<h1>Shanghai (SHA) to Beijing (PEK), 2026-12-20</h1>
+<div id="list"></div>
+</div>
+<script>
+const rows=[["Air China","CA1858","06:30","08:55","2h25","¥820","Economy"],["China Eastern","MU5101","07:00","09:20","2h20","¥760","Economy"],
+["Spring","9C8915","07:45","10:10","2h25","¥540","Economy"],["Hainan","HU7604","08:10","10:35","2h25","¥690","Economy"],
+["Air China","CA1502","09:00","11:25","2h25","¥910","Business"],["China Eastern","MU5115","09:40","12:00","2h20","¥780","Economy"],
+["Juneyao","HO1252","10:20","12:45","2h25","¥610","Economy"],["Shenzhen","ZH9106","11:05","13:30","2h25","¥655","Economy"],
+["Air China","CA1858","12:00","14:25","2h25","¥830","Economy"],["Hainan","HU7608","12:40","15:05","2h25","¥700","Economy"],
+["Spring","9C8917","13:15","15:40","2h25","¥499","Economy"],["China Eastern","MU5129","14:00","16:20","2h20","¥790","Economy"],
+["Juneyao","HO1256","15:30","17:55","2h25","¥640","Economy"],["Air China","CA1518","16:10","18:35","2h25","¥880","Economy"],
+["Hainan","HU7612","17:00","19:25","2h25","¥720","Economy"],["Shenzhen","ZH9110","18:20","20:45","2h25","¥580","Economy"],
+["China Eastern","MU5137","19:05","21:25","2h20","¥770","Economy"],["Spring","9C8921","20:30","22:55","2h25","¥520","Economy"],
+["Air China","CA1532","21:15","23:40","2h25","¥840","Economy"],["Juneyao","HO1260","22:00","00:25","2h25","¥600","Economy"]];
+const n=+new URLSearchParams(location.search).get('n')||rows.length;
+list.innerHTML=Array.from({length:n},(_,i)=>rows[i%rows.length]).map(r=>`<div class="card"><div class="al"><span>${r[0]}</span> <small>${r[1]}</small></div>
+<div class="t"><b>${r[2]}</b><br><small>SHA</small></div><div class="t"><b>${r[3]}</b><br><small>PEK</small></div>
+<div class="t">${r[4]}</div><div class="t">${r[6]}</div><div class="p">${r[5]}</div>
+<button onclick="this.textContent='Selected'">Book</button></div>`).join('');
+</script>

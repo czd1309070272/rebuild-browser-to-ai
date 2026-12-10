@@ -1,0 +1,15 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Gaps page</title>
+<style>button,input,a{min-width:32px;min-height:32px;margin:4px}</style>
+<body><main>
+<h1>Gaps</h1>
+<section id=a><h2>Card A</h2><button id=da onclick="document.getElementById('out').textContent='deleted A'">Delete</button><input type=text placeholder="Name A"></section>
+<section id=b><h2>Card B</h2><button id=db onclick="document.getElementById('out').textContent='deleted B'">Delete</button><input type=text placeholder="Name B"></section>
+<button onclick="document.getElementById('out').textContent='saved'">Save</button>
+<a href="#top">Top</a>
+<input type=checkbox id=chk aria-label="Agree">
+<div id=later></div>
+<p id=out></p>
+<script>
+  setTimeout(() => { document.getElementById('later').innerHTML = '<button id=late>Late button</button>'; }, 400);
+</script>
+</main></body>

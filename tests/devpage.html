@@ -1,0 +1,12 @@
+<!doctype html><meta charset=utf-8><title>dev page</title>
+<body style="font-family:sans-serif">
+<h1>Signup</h1>
+<p id=msg>idle</p>
+<input id=email placeholder="email">
+<button id=ok onclick="fetch('/ok.json').then(r=>r.text()).then(t=>{document.getElementById('msg').textContent='ok '+t})">Good call</button>
+<button id=bad onclick="fetch('/api/missing',{method:'POST',headers:{'Authorization':'Bearer SECRET123','X-Trace':'t1'},body:'{}'}).then(r=>{document.getElementById('msg').textContent='status '+r.status})">Bad call</button>
+<button id=boom onclick="undefinedFunction()">Throw</button>
+<button id=log onclick="console.error('validation failed', {field:'email'}); console.warn('careful'); console.log('hello')">Log things</button>
+<button id=down onclick="fetch('http://127.0.0.1:59999/nothing').catch(e=>{document.getElementById('msg').textContent='down'})">Refused</button>
+<button id=quiet onclick="document.getElementById('msg').textContent='quiet'">Quiet</button>
+<script>console.info('page loaded')</script>

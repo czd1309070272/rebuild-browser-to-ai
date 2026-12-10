@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><title>action diff</title></head><body>
+<h1>Catalogue</h1>
+<button id="menu" onclick="document.getElementById('m').style.display='block'">Open menu</button>
+<div id="m" style="display:none"><a href="#a">Menu item alpha</a> <a href="#b">Menu item beta</a></div>
+<button id="noop">Does nothing</button>
+<button id="rev" onclick="var d=document.getElementById('list');Array.from(d.children).reverse().forEach(function(c){d.appendChild(c)})">Reverse rows</button>
+<a href="page2.html">Next page</a>
+<div id="list"></div>
+<script>
+var d = document.getElementById('list');
+for (var i = 1; i <= 60; i++) {
+  var p = document.createElement('p');
+  p.textContent = 'Row ' + i + ': a fairly long description of catalogue entry number ' + i + ' with some filler words.';
+  d.appendChild(p);
+}
+</script>
+</body></html>

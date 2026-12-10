@@ -1,0 +1,13 @@
+<!doctype html><html><head><title>Generic behaviours</title><style>#spacer{height:3000px}</style></head><body>
+<h1>Generic behaviours</h1>
+<p><a href="popup.html?from=link" target="_blank">Open in new tab</a>
+<button onclick="window.open('popup.html?from=button')">Open by script</button></p>
+<form action="popup.html" target="_blank"><input type="text" name="q" placeholder="search"><button type="submit">Go</button></form>
+<div class="card"><a href="/item/1"><img alt="thumb one"></a> <a href="/item/1">Item one title</a> <span>12 plays</span></div>
+<div class="card"><a href="/item/2">Item two title</a></div>
+<div id="spacer"></div>
+<h2>Comments</h2><div id="comments">loading...</div><div id="sentinel"></div>
+<script>
+new IntersectionObserver((es,o)=>{ if(es.some(e=>e.isIntersecting)){ o.disconnect();
+  setTimeout(()=>{document.getElementById('comments').innerHTML='<p>Comment A: great post</p><p>Comment B: thanks</p>'},300)} }).observe(document.getElementById('sentinel'));
+</script></body></html>

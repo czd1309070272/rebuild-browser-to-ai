@@ -1,0 +1,7 @@
+<!doctype html><meta charset=utf-8><title>Freeze test</title>
+<h1>Freeze test</h1>
+<label>Note <input id=note name=note></label>
+<button id=anim onclick="document.getElementById('box').style.transition='opacity 600ms';document.getElementById('box').style.opacity=1">Fade in</button>
+<div id=box style="opacity:0">Faded content</div>
+<button id=freeze onclick="setTimeout(()=>{for(;;){}},50)">Freeze the page</button>
+<script>document.cookie='seen=yes; path=/'</script>

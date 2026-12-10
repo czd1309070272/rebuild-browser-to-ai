@@ -1,0 +1,8 @@
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Visual page</title>
+<style>body{margin:0;background:#fff;font:20px sans-serif} #hero{margin:40px;width:300px;height:120px;background:#2a6fdb;color:#fff;padding:10px}
+#side{position:absolute;left:600px;top:300px;width:120px;height:80px;background:#e5e5e5}</style>
+<body><div id=hero>Welcome</div><div id=side></div>
+<script>
+  if (location.search === '?changed') { document.getElementById('hero').style.background = '#db2a2a'; document.getElementById('side').style.height = '160px'; }
+  if (location.search === '?subtle') { document.getElementById('hero').style.background = '#2a6fdc'; }
+</script></body>

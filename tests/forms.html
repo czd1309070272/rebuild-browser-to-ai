@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Form test</title>
+<style>td{padding:4px} .lb{position:absolute;background:#fff;border:1px solid #888} [role=option]{padding:3px;cursor:pointer}</style></head><body>
+<h1>Form test</h1>
+<form id="f" action="/result.html" method="get">
+<table>
+<tr><td><label for="f_101">Full name</label></td><td><input id="f_101" name="f_101" required></td></tr>
+<tr><td><label for="f_102">Email</label></td><td><input id="f_102" name="f_102" type="email" required></td></tr>
+<tr><td><label for="f_103">Country</label></td><td><select id="f_103" name="f_103"><option value="">--</option><option value="cn">China</option><option value="jp">Japan</option><option value="us" selected>United States</option></select></td></tr>
+<tr><td><label for="f_104">Comments</label></td><td><textarea id="f_104" name="f_104"></textarea></td></tr>
+</table>
+<p><label><input type="checkbox" name="agree"> I agree to the terms</label></p>
+<fieldset><legend>Plan</legend>
+<label><input type="radio" name="plan" value="free" checked> Free</label>
+<label><input type="radio" name="plan" value="pro"> Pro</label></fieldset>
+<p><input name="order" value="A-1234" readonly aria-label="Order number">
+<input name="coupon" disabled placeholder="Coupon code"></p>
+<p><label for="bd">Birthday</label> <input type="date" name="birthday" id="bd"></p>
+<p><input type="range" name="volume" min="0" max="10" value="3" aria-label="Volume"></p>
+<p><label for="av">Avatar</label> <input type="file" name="avatar" id="av"></p>
+<p><span id="lbl-city">City</span> <span role="combobox" aria-labelledby="lbl-city" aria-expanded="false" tabindex="0" id="cb">Choose a city</span><input type="hidden" name="city" id="city"></p>
+<p><span role="checkbox" aria-checked="true" tabindex="0" id="news">Subscribe to newsletter</span></p>
+<p><span role="switch" aria-checked="false" tabindex="0" id="dark">Dark mode</span></p>
+<div contenteditable="true" aria-label="Rich editor" id="ed" style="border:1px solid #999;min-height:2em">initial text</div>
+<p><button type="submit">Submit</button></p>
+</form>
+<script>
+const cb = document.getElementById('cb');
+cb.onclick = () => {
+  if (document.getElementById('lb')) return;
+  const lb = document.createElement('div'); lb.id = 'lb'; lb.className = 'lb'; lb.setAttribute('role', 'listbox');
+  for (const c of ['Beijing', 'Shanghai', 'Tokyo']) {
+    const o = document.createElement('div'); o.setAttribute('role', 'option'); o.textContent = c;
+    o.onclick = () => { cb.textContent = c; document.getElementById('city').value = c; cb.setAttribute('aria-expanded', 'false'); lb.remove(); };
+    lb.appendChild(o);
+  }
+  document.body.appendChild(lb); cb.setAttribute('aria-expanded', 'true');
+};
+for (const id of ['news', 'dark']) {
+  const el = document.getElementById(id);
+  el.onclick = () => el.setAttribute('aria-checked', el.getAttribute('aria-checked') === 'true' ? 'false' : 'true');
+}
+</script></body></html>

@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><title>IDB page</title>
+<body><p id=r>working</p>
+<script>
+(async () => {
+  await new Promise(res => { const d = indexedDB.deleteDatabase('appdb'); d.onsuccess = d.onerror = d.onblocked = () => res(); });
+  const db = await new Promise((res, rej) => {
+    const o = indexedDB.open('appdb', 3);
+    o.onupgradeneeded = () => {
+      const u = o.result.createObjectStore('users', { keyPath: 'id' }); u.createIndex('byName', 'name');
+      o.result.createObjectStore('tokens', { autoIncrement: true });
+    };
+    o.onsuccess = () => res(o.result); o.onerror = () => rej(o.error);
+  });
+  await new Promise(res => {
+    const tx = db.transaction(['users', 'tokens'], 'readwrite');
+    tx.objectStore('users').put({ id: 1, name: 'ann' }); tx.objectStore('users').put({ id: 2, name: 'bob' });
+    tx.objectStore('tokens').put('tok-secret-xyz');
+    tx.oncomplete = () => res();
+  });
+  db.close();
+  const c = await caches.open('v1'); await c.put('/x', new Response('hello'));
+  document.getElementById('r').textContent = 'ready';
+})();
+</script></body>

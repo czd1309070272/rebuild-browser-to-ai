@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Dialog test</title></head><body>
+<h1>Dialog test</h1>
+<button id="b1">Open plain dialog</button>
+<button id="b2">Open shadow dialog</button>
+<dialog id="d1"><form method="dialog"><input type="search" name="q1" placeholder="Plain search"><button>Close</button></form></dialog>
+<shadow-modal id="sm"></shadow-modal>
+<script>
+customElements.define('shadow-modal', class extends HTMLElement {
+  constructor(){ super(); const r = this.attachShadow({mode:'open'});
+    r.innerHTML = '<dialog id="d2"><form method="dialog"><input type="search" name="q2" placeholder="Shadow search"><button>Close</button></form></dialog>'; }
+  open(){ this.shadowRoot.getElementById('d2').showModal(); }
+});
+document.getElementById('b1').onclick = () => document.getElementById('d1').showModal();
+document.getElementById('b2').onclick = () => document.getElementById('sm').open();
+</script></body></html>
