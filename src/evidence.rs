@@ -1,7 +1,7 @@
 //! Evidence trail: after every state-changing tool call, a screenshot and one log line are written
 //! to disk. The AI never receives them; they exist so the user can check later what happened.
 //!
-//! Default folder: `%LOCALAPPDATA%\aib\evidence\<start-unix-secs>-<pid>\`
+//! Default folder: `<AIB_HOME or ~/.aib>/evidence/<start-unix-secs>-<pid>/`
 //!   0001-open.jpg, 0002-click.jpg, ... and `log.jsonl` (one JSON object per call).
 //! `AIB_EVIDENCE=off` disables it, `AIB_EVIDENCE=<dir>` picks another folder.
 //! Typed text is never logged (only its length): screenshots show what the page displays.
@@ -38,10 +38,7 @@ fn base_folder(ignore_off: bool) -> Option<PathBuf> {
 }
 
 fn default_folder() -> PathBuf {
-    let root = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local/share"));
-    root.join("aib").join("evidence")
+    crate::home::root().join("evidence")
 }
 
 fn now_ms() -> u128 {

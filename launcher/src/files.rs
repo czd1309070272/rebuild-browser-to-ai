@@ -4,11 +4,13 @@
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Where aib keeps sessions and evidence: `AIB_HOME`, or `.aib` in the user's folder (see aib's own
+/// `home.rs`: a packaged app's writes under %LOCALAPPDATA% are redirected, so that is not used).
 fn local_root() -> PathBuf {
-    std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local").join("share"))
-        .join("aib")
+    if let Some(h) = std::env::var_os("AIB_HOME").filter(|h| !h.is_empty()) {
+        return PathBuf::from(h);
+    }
+    home().join(".aib")
 }
 
 pub fn daemon_dir() -> PathBuf {
@@ -17,6 +19,11 @@ pub fn daemon_dir() -> PathBuf {
 
 pub fn evidence_root() -> PathBuf {
     local_root().join("evidence")
+}
+
+/// Where earlier versions kept it.
+fn old_evidence_root() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("aib").join("evidence")
 }
 
 fn home() -> PathBuf {
@@ -33,8 +40,9 @@ pub struct EvDir {
 
 /// The recorded runs, newest first (folders are named `<start seconds>-<pid>`).
 pub fn evidence_dirs() -> Vec<EvDir> {
-    let mut out: Vec<EvDir> = std::fs::read_dir(evidence_root())
-        .into_iter()
+    let mut out: Vec<EvDir> = [evidence_root(), old_evidence_root()]
+        .iter()
+        .filter_map(|r| std::fs::read_dir(r).ok())
         .flatten()
         .flatten()
         .filter(|e| e.path().is_dir())

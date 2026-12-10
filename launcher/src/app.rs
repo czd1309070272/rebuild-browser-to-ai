@@ -373,6 +373,7 @@ impl App {
                     ui.add_space(14.0);
                     ui.label(bold(if self.asked { "现在没有会话在运行" } else { "读取中…" }, 17.0));
                     ui.label(RichText::new("AI 第一次用 aib 时会自动创建；你也可以在下面先建一个。").color(MUTED));
+                    ui.label(mono(format!("会话目录  {}", files::daemon_dir().display()), 11.5).color(DIM));
                     ui.add_space(14.0);
                 });
             });

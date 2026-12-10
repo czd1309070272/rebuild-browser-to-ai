@@ -25,10 +25,7 @@ const REPLY_WAIT: Duration = Duration::from_secs(130); // a tool call is capped 
 const STEPS_WAIT: Duration = Duration::from_secs(200); // a batch of steps at 195 s
 
 fn state_dir() -> PathBuf {
-    let root = std::env::var("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".into())).join(".local").join("share"));
-    root.join("aib").join("daemon")
+    crate::home::root().join("daemon")
 }
 
 fn valid_name(n: &str) -> bool {

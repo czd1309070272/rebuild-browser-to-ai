@@ -6,6 +6,7 @@ mod cli;
 mod dash;
 mod dev;
 mod evidence;
+mod home;
 mod mcp;
 mod reform;
 mod session;

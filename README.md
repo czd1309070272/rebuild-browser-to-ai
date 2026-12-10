@@ -146,7 +146,7 @@ aib login https://example.com/
 ## 观察与留痕
 
 - **观察页。** `http://127.0.0.1:7777`（被占用则顺延）按顺序显示每次工具调用，附操作前后的截图、被点元素的框，以及 AI 收到的原文。仅监听本机回环地址；只在页面打开时才截图。`AIB_DASHBOARD_PORT=off` 关闭。
-- **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%LOCALAPPDATA%\aib\evidence\<启动时间>-<pid>\`。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。
+- **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%USERPROFILE%\.aib\evidence\<启动时间>-<pid>\`（`AIB_HOME` 可改根目录）。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。
 - **页面冻结后自动恢复。** 页面死循环、浏览器崩溃或被关掉时，这一步会报错，浏览器被关闭；下一条命令自动起一个新浏览器，回到冻结前的那一页，cookie、已输入的字段、选择、滚动位置都放回去，回复开头说明做了什么。点击、输入这类按编号操作的命令不会在新页面上执行（编号是新的），回复里是新页面的内容，从中重新选。
 - **动画走完再动。** 页面自己的有限动画和过渡（菜单滑入、对话框淡入）还在播放时，操作后的等待会等它们结束（最多 0.7 秒），避免在半路点击、取页面。无限动画（转圈）不等。
 
@@ -200,7 +200,7 @@ aib status | aib stop [--all]   查看正在运行的会话；关闭会话的浏
 
 选项：`--session 名字`（或 `AIB_SESSION`）选会话，每个会话有自己的浏览器和标签页，默认 `default`；`--budget N` 同 MCP 的 `budget`。出错时回复写到 stderr，退出码为 1。
 
-- **后台进程。** 第一条命令会自动拉起 `aib daemon` 保持浏览器，之后的命令发给它，所以编号和页面状态在命令之间延续。它只监听 `127.0.0.1` 的随机端口，端口和令牌存在 `%LOCALAPPDATA%\aib\daemon\<会话>.json`，没有令牌的请求会被拒绝；日志在同目录的 `<会话>.log`。
+- **后台进程。** 第一条命令会自动拉起 `aib daemon` 保持浏览器，之后的命令发给它，所以编号和页面状态在命令之间延续。它只监听 `127.0.0.1` 的随机端口，端口和令牌存在 `%USERPROFILE%\.aib\daemon\<会话>.json`，没有令牌的请求会被拒绝；日志在同目录的 `<会话>.log`。放在用户目录而不是 `%LOCALAPPDATA%`，是因为以打包应用方式安装的程序（Claude Desktop 就是）对 `%LOCALAPPDATA%` 的写入会被重定向到它自己的包目录，桌面上的窗口和 AI 用的 aib 会各看各的，互相看不到会话。已保存的浏览器配置目录仍在 `%LOCALAPPDATA%\aib\profile`（只有 aib 自己读它）。
 - **自动退出。** 超过 `AIB_DAEMON_IDLE` 秒（默认 1800）没有命令，后台进程会关掉浏览器并退出；`aib stop` 随时关闭。
 - **环境变量只在拉起时生效。** `AIB_VISION`、`AIB_HEADED` 等由第一条命令的环境决定；要改就 `aib stop` 后重来。
 - **配置目录是独占的。** MCP 服务、`aib login`、命令行后台进程谁先占用，其余的会改用临时目录（回复里会说明）。要登录时先 `aib stop`。
@@ -265,6 +265,7 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 | `AIB_DASHBOARD_PORT` | 观察页端口，或 `off` |
 | `AIB_SESSION` | 命令行的会话名（默认 `default`），等同 `--session` |
 | `AIB_DAEMON_IDLE` | 命令行后台进程空闲多少秒后退出（默认 1800） |
+| `AIB_HOME` | aib 存会话（端口、日志）和证据的根目录，默认 `%USERPROFILE%\.aib` |
 | `AIB_EVIDENCE` | `off`，或证据记录的目录 |
 
 ## 代码结构
