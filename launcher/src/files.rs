@@ -73,7 +73,7 @@ pub fn steps(dir: &Path) -> Vec<Step> {
             ms: v["ms"].as_u64().unwrap_or(0),
             url: v["url"].as_str().unwrap_or("").to_string(),
             args: match &v["args"] {
-                Value::Object(m) if !m.is_empty() => m.iter().map(|(k, x)| format!("{k}={}", x.to_string().trim_matches('"'))).collect::<Vec<_>>().join(" "),
+                Value::Object(m) if m.keys().any(|k| k != "url") => m.iter().filter(|(k, _)| *k != "url").map(|(k, x)| format!("{k}={}", x.to_string().trim_matches('"'))).collect::<Vec<_>>().join(" "),
                 _ => String::new(),
             },
             shot: v["shot"].as_str().map(|f| dir.join(f)),
@@ -91,7 +91,8 @@ pub fn logs() -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "log"))
         .collect();
-    v.sort();
+    // the most recently written first: that is the session someone is looking for
+    v.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).and_then(|m| m.modified()).ok()));
     v
 }
 
@@ -164,4 +165,16 @@ pub fn ago(secs: u64) -> String {
         3600..=86399 => format!("{} 小时前", d / 3600),
         _ => format!("{} 天前", d / 86400),
     }
+}
+
+/// "hello  ·  3 分钟前" for a log file.
+pub fn log_label(p: &Path) -> String {
+    let name = p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let when = std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| ago(d.as_secs()))
+        .unwrap_or_default();
+    format!("{name}  ·  {when}")
 }

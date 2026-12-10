@@ -12,11 +12,13 @@ mod run;
 mod theme;
 
 fn main() -> eframe::Result {
+    // development aid: AIB_LAUNCHER_SIZE=900x600 opens the window at that size (to look at the layout when it is small)
+    let size = std::env::var("AIB_LAUNCHER_SIZE").ok().and_then(|v| v.split_once('x').and_then(|(w, h)| Some([w.parse::<f32>().ok()?, h.parse::<f32>().ok()?]))).unwrap_or([1000.0, 680.0]);
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("AIB 启动器")
-            .with_inner_size([900.0, 600.0])
-            .with_min_inner_size([720.0, 480.0]),
+            .with_inner_size(size)
+            .with_min_inner_size([820.0, 560.0]),
         centered: true,
         ..Default::default()
     };

@@ -167,7 +167,7 @@ pub fn browser_frame(ui: &mut Ui, address: &str, add: impl FnOnce(&mut Ui)) {
         let url = Rect::from_min_max(Pos2::new(bar.left() + 70.0, bar.top() + 7.0), Pos2::new(bar.right() - 12.0, bar.bottom() - 7.0));
         p.rect_filled(url, CornerRadius::same(7), INSET);
         let shown: String = address.chars().take(90).collect();
-        p.text(Pos2::new(url.left() + 10.0, url.center().y), Align2::LEFT_CENTER, shown, FontId::monospace(12.0), MUTED);
+        p.with_clip_rect(url.shrink2(vec2(4.0, 0.0))).text(Pos2::new(url.left() + 10.0, url.center().y), Align2::LEFT_CENTER, shown, FontId::monospace(12.0), MUTED);
         egui::Frame::new().inner_margin(Margin::same(8)).show(ui, add);
     });
 }
@@ -262,4 +262,25 @@ pub fn brand(ui: &mut Ui) {
             ui.label(RichText::new("AI 浏览器控制台").size(11.5).color(MUTED));
         });
     });
+}
+
+/// One row of the step list: a status dot, the step number, the tool, how long it took.
+pub fn step_row(ui: &mut Ui, selected: bool, ok: bool, n: u64, tool: &str, ms: u64) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, CornerRadius::same(8), ACCENT.gamma_multiply(0.14));
+        p.rect_filled(Rect::from_min_size(rect.left_top() + vec2(0.0, 7.0), vec2(3.0, rect.height() - 14.0)), CornerRadius::same(2), ACCENT);
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(8), Color32::from_white_alpha(8));
+    }
+    let y = rect.center().y;
+    p.circle_filled(Pos2::new(rect.left() + 16.0, y), 4.0, if ok { GOOD } else { BAD });
+    p.text(Pos2::new(rect.left() + 30.0, y), Align2::LEFT_CENTER, n.to_string(), FontId::monospace(12.0), DIM);
+    p.text(Pos2::new(rect.left() + 58.0, y - 1.0), Align2::LEFT_CENTER, tool, FontId::proportional(14.5), if selected { Color32::WHITE } else { TEXT });
+    p.text(Pos2::new(rect.right() - 10.0, y), Align2::RIGHT_CENTER, format!("{ms} ms"), FontId::monospace(11.5), DIM);
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
 }

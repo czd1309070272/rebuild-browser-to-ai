@@ -27,6 +27,8 @@ struct Sess {
     dev: bool,
     pictures: bool,
     watch: Option<String>,
+    /// the page it is on
+    at: Option<String>,
     evidence: Option<bool>,
     /// not answering for a moment: starting up, or in the middle of a command
     busy: bool,
@@ -93,6 +95,14 @@ impl App {
         };
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
             app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs].get(t).copied().unwrap_or(Tab::Sessions));
+        }
+        if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
+            // development aid: open the evidence page on this run (0 = newest)
+            app.load_evidence();
+            if r < app.dirs.len() {
+                app.dir_sel = Some(r);
+                app.load_steps();
+            }
         }
         app.refresh();
         app
@@ -238,7 +248,7 @@ fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
         .filter_map(|l| {
             // a session that is starting or in the middle of a command does not answer for a moment
             if let Some((name, _)) = l.split_once(": busy (") {
-                return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, evidence: None, busy: true });
+                return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, at: None, evidence: None, busy: true });
             }
             let (name, rest) = l.split_once(": running (")?;
             let rest = rest.trim_end_matches(')');
@@ -249,6 +259,7 @@ fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
                 dev: parts.contains(&"development mode"),
                 pictures: parts.contains(&"pictures on"),
                 watch: parts.iter().find_map(|p| p.strip_prefix("watch ").map(str::to_string)),
+                at: parts.iter().find_map(|p| p.strip_prefix("at ").map(str::to_string)),
                 evidence: parts.iter().find_map(|p| match *p {
                     "evidence on" => Some(true),
                     "evidence off" => Some(false),
@@ -301,7 +312,7 @@ impl eframe::App for App {
 
         egui::Panel::bottom("status")
             .resizable(false)
-            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(26, 8)))
+            .frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(26, 4)))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if self.working > 0 {
@@ -312,14 +323,20 @@ impl eframe::App for App {
                 });
             });
 
-        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(30, 20))).show(ui, |ui| {
-            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| match self.tab {
-                Tab::Sessions => self.sessions_tab(ui),
-                Tab::Options => self.options_tab(ui),
-                Tab::Connect => self.connect_tab(ui),
-                Tab::Evidence => self.evidence_tab(ui),
-                Tab::Logs => self.logs_tab(ui),
-            });
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(BG).inner_margin(Margin::symmetric(30, 20))).show(ui, |ui| match self.tab {
+            // these two fill the window and scroll inside their own lists
+            Tab::Evidence => self.evidence_tab(ui),
+            Tab::Logs => self.logs_tab(ui),
+            _ => {
+                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                    ui.set_max_width(ui.available_width().min(1040.0));
+                    match self.tab {
+                    Tab::Sessions => self.sessions_tab(ui),
+                    Tab::Options => self.options_tab(ui),
+                    _ => self.connect_tab(ui),
+                    }
+                });
+            }
         });
     }
 }
@@ -336,7 +353,7 @@ fn stat(ui: &mut egui::Ui, width: f32, label: &str, value: &str, color: Color32)
 
 impl App {
     fn sessions_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "会话", "每个会话是一个独立的浏览器。AI 通过 aib 命令或 MCP 使用它们，这里可以看、可以关。");
+        kit::page_title(ui, "会话", "每个会话是一个独立的浏览器，AI 通过 aib 使用它们。");
         let w = (ui.available_width() - 2.0 * ui.spacing().item_spacing.x) / 3.0 - 3.0;
         let running = self.sessions.len();
         let on = self.sessions.iter().filter(|s| s.evidence == Some(true)).count();
@@ -380,6 +397,9 @@ impl App {
                         });
                         let w = s.watch.as_deref().map(|w| w.trim_start_matches("http://")).unwrap_or("");
                         ui.label(mono(if s.pid.is_empty() { "正在启动，或在执行命令".to_string() } else { format!("pid {}   {}", s.pid, w) }, 12.0).color(DIM));
+                        if let Some(at) = &s.at {
+                            ui.add(egui::Label::new(RichText::new(format!("正在看  {at}")).size(13.0).color(MUTED)).truncate());
+                        }
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if kit::btn_danger(ui, "关闭").clicked() {
@@ -458,7 +478,7 @@ impl App {
     }
 
     fn options_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "选项", "改动对之后新建的会话生效（也用于“接入”页生成的配置）；已经在运行的会话不变。");
+        kit::page_title(ui, "选项", "改动对之后新建的会话生效，已在运行的不变。");
         let before = self.cfg.clone();
         let c = &mut self.cfg;
 
@@ -582,16 +602,33 @@ impl App {
     }
 
     fn evidence_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "证据", "AI 每做一步改变页面的操作，aib 在你的电脑上存一张截图和一行日志；AI 自己看不到。");
+        kit::page_title(ui, "证据", "每步改变页面的操作，aib 都在本机存了截图和日志；AI 看不到。");
+        let mut pick_dir: Option<usize> = None;
+        let mut pick_step: Option<usize> = None;
+        let mut reload = false;
         ui.horizontal(|ui| {
+            let label = |d: &EvDir| format!("{}  ·  {} 步", files::ago(d.started), d.steps);
+            egui::ComboBox::from_id_salt("runs")
+                .width(230.0)
+                .selected_text(self.dir_sel.and_then(|i| self.dirs.get(i)).map(label).unwrap_or_else(|| "（没有记录）".into()))
+                .show_ui(ui, |ui| {
+                    for (i, d) in self.dirs.iter().enumerate() {
+                        if ui.selectable_label(self.dir_sel == Some(i), label(d)).clicked() {
+                            pick_dir = Some(i);
+                        }
+                    }
+                });
             if kit::btn(ui, "刷新").clicked() {
-                self.load_evidence();
+                reload = true;
             }
             if kit::btn(ui, "打开文件夹").clicked() {
                 let p = self.dir_sel.and_then(|i| self.dirs.get(i)).map(|d| d.path.clone()).unwrap_or_else(files::evidence_root);
                 run::reveal(&p);
             }
         });
+        if reload {
+            self.load_evidence();
+        }
         if self.dirs.is_empty() {
             kit::card(ui, |ui| {
                 ui.vertical_centered(|ui| {
@@ -603,71 +640,68 @@ impl App {
             });
             return;
         }
-        let mut pick_dir: Option<usize> = None;
-        let mut pick_step: Option<usize> = None;
         let detail = self.step_sel.and_then(|i| self.steps.get(i)).map(|s| (s.n, s.tool.clone(), s.url.clone(), s.args.clone(), s.shot.clone(), s.ok, s.ms));
         let picture = detail.as_ref().and_then(|d| d.4.clone()).and_then(|p| self.texture(&p).map(|t| (p, t)));
+        let gap = ui.spacing().item_spacing.x;
         let total = ui.available_width();
-        let left_w = 300.0f32.min(total * 0.4);
+        let left_w = 270.0f32.min(total * 0.36);
+        let right_w = (total - left_w - gap - 2.0).max(240.0);
+        let h = (ui.available_height() - 4.0).max(200.0);
         ui.horizontal_top(|ui| {
-            ui.allocate_ui_with_layout(vec2(left_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                ui.set_width(left_w);
-                kit::card(ui, |ui| {
-                    ui.label(RichText::new("每次运行").size(12.5).color(DIM));
-                    for (i, d) in self.dirs.iter().enumerate().take(8) {
-                        let sel = self.dir_sel == Some(i);
-                        if ui.selectable_label(sel, format!("{}   ·   {} 步", files::ago(d.started), d.steps)).clicked() {
-                            pick_dir = Some(i);
-                        }
-                    }
-                    ui.add_space(6.0);
-                    ui.label(RichText::new("步骤").size(12.5).color(DIM));
-                    egui::ScrollArea::vertical().id_salt("steps").max_height(300.0).auto_shrink([false, true]).show(ui, |ui| {
+            // the steps, newest first
+            ui.allocate_ui_with_layout(vec2(left_w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, BORDER)).corner_radius(12.0).inner_margin(Margin::symmetric(10, 10)).show(ui, |ui| {
+                    ui.set_width(left_w - 22.0);
+                    ui.set_height(h - 22.0);
+                    egui::ScrollArea::vertical().id_salt("steps").auto_shrink([false, false]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         for (i, s) in self.steps.iter().enumerate().rev() {
-                            let mut job = egui::text::LayoutJob::default();
-                            let f = egui::FontId::proportional(14.5);
-                            job.append("● ", 0.0, egui::TextFormat::simple(f.clone(), if s.ok { GOOD } else { BAD }));
-                            job.append(&format!("{:>2}  {}", s.n, s.tool), 0.0, egui::TextFormat::simple(f.clone(), TEXT));
-                            job.append(&format!("   {} ms", s.ms), 0.0, egui::TextFormat::simple(egui::FontId::monospace(12.0), DIM));
-                            if ui.selectable_label(self.step_sel == Some(i), job).clicked() {
+                            if kit::step_row(ui, self.step_sel == Some(i), s.ok, s.n, &s.tool, s.ms).clicked() {
                                 pick_step = Some(i);
                             }
                         }
                     });
                 });
             });
-            ui.allocate_ui_with_layout(vec2((total - left_w - 14.0).max(200.0), 0.0), egui::Layout::top_down(egui::Align::Min), |ui| match &detail {
-                None => {
-                    kit::card(ui, |ui| {
-                        ui.label(RichText::new("选一步看截图").color(MUTED));
-                    });
-                }
-                Some((n, tool, url, args, shot, ok, ms)) => {
-                    ui.horizontal(|ui| {
-                        ui.label(bold(format!("第 {n} 步"), 18.0));
-                        kit::pill(ui, tool, ACCENT);
-                        kit::pill(ui, if *ok { "成功" } else { "失败" }, if *ok { GOOD } else { BAD });
-                        ui.label(mono(format!("{ms} ms"), 12.0).color(DIM));
-                    });
-                    if !args.is_empty() {
-                        ui.label(mono(args, 12.0).color(MUTED));
+            // the chosen step
+            ui.allocate_ui_with_layout(vec2(right_w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_max_width(right_w);
+                match &detail {
+                    None => {
+                        kit::card(ui, |ui| {
+                            ui.label(RichText::new("选一步看截图").color(MUTED));
+                        });
                     }
-                    kit::browser_frame(ui, url, |ui| match (shot, &picture) {
-                        (Some(p), Some((_, t))) => {
-                            let w = ui.available_width();
-                            let r = t.resolution_vec2();
-                            ui.add(egui::Image::new((t.id(), vec2(w, w * r.y / r.x))).corner_radius(6.0));
-                            if kit::btn_ghost(ui, "用图片查看器打开").clicked() {
-                                run::open_file(p);
-                            }
+                    Some((n, tool, url, args, shot, ok, ms)) => {
+                        ui.horizontal(|ui| {
+                            ui.label(bold(format!("第 {n} 步"), 18.0));
+                            kit::pill(ui, tool, ACCENT);
+                            kit::pill(ui, if *ok { "成功" } else { "失败" }, if *ok { GOOD } else { BAD });
+                            ui.label(mono(format!("{ms} ms"), 12.0).color(DIM));
+                        });
+                        if !args.is_empty() {
+                            ui.add(egui::Label::new(mono(args, 12.0).color(MUTED)).truncate());
                         }
-                        (Some(_), None) => {
-                            ui.label(RichText::new("（图片读不出来）").color(MUTED));
-                        }
-                        _ => {
-                            ui.label(RichText::new("这一步没有截图").color(MUTED));
-                        }
-                    });
+                        let left = ui.available_height() - 8.0;
+                        kit::browser_frame(ui, url, |ui| {
+                            egui::ScrollArea::vertical().id_salt("shot").max_height((left - 60.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| match (shot, &picture) {
+                                (Some(p), Some((_, t))) => {
+                                    let w = ui.available_width();
+                                    let r = t.resolution_vec2();
+                                    ui.add(egui::Image::new((t.id(), vec2(w, w * r.y / r.x))).corner_radius(6.0));
+                                    if kit::btn_ghost(ui, "用图片查看器打开").clicked() {
+                                        run::open_file(p);
+                                    }
+                                }
+                                (Some(_), None) => {
+                                    ui.label(RichText::new("（图片读不出来）").color(MUTED));
+                                }
+                                _ => {
+                                    ui.label(RichText::new("这一步没有截图").color(MUTED));
+                                }
+                            });
+                        });
+                    }
                 }
             });
         });
@@ -681,12 +715,12 @@ impl App {
     }
 
     fn logs_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "日志", "每个命令行会话的后台进程把日志写在这里，会话起不来时先看它。");
+        kit::page_title(ui, "日志", "命令行会话的后台进程日志，会话起不来时先看它。");
         let mut changed = false;
         ui.horizontal(|ui| {
-            let name = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let name = |p: &PathBuf| files::log_label(p);
             egui::ComboBox::from_id_salt("log")
-                .width(240.0)
+                .width(280.0)
                 .selected_text(self.log_sel.and_then(|i| self.logs.get(i)).map(name).unwrap_or_else(|| "（没有日志）".into()))
                 .show_ui(ui, |ui| {
                     for (i, p) in self.logs.iter().enumerate() {
@@ -707,13 +741,15 @@ impl App {
             self.log_text = self.log_sel.and_then(|i| self.logs.get(i)).map(|p| files::tail(p, 300)).unwrap_or_default();
         }
         let title = self.log_sel.and_then(|i| self.logs.get(i)).and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let h = (ui.available_height() - 70.0).max(160.0);
         kit::browser_frame(ui, &title, |ui| {
-            ui.set_min_height(300.0);
-            if self.log_text.trim().is_empty() {
-                ui.label(mono("（空）", 13.0).color(DIM));
-            } else {
-                ui.add(egui::Label::new(mono(&self.log_text, 12.5).color(Color32::from_rgb(180, 196, 214))).selectable(true));
-            }
+            egui::ScrollArea::both().id_salt("logtext").max_height(h).auto_shrink([false, false]).stick_to_bottom(true).show(ui, |ui| {
+                if self.log_text.trim().is_empty() {
+                    ui.label(mono("（空）", 13.0).color(DIM));
+                } else {
+                    ui.add(egui::Label::new(mono(&self.log_text, 12.5).color(Color32::from_rgb(180, 196, 214))).selectable(true));
+                }
+            });
         });
     }
 }

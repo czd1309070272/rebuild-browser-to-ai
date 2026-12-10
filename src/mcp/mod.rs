@@ -75,6 +75,11 @@ impl Runner {
         if let Some(d) = &self.dash {
             s.push_str(&format!(", watch http://127.0.0.1:{}", d.lock().unwrap().port));
         }
+        if let Some(p) = self.session.as_ref().and_then(|s| s.last.as_ref()) {
+            if !p.url.is_empty() && !p.url.contains(", ") {
+                s.push_str(&format!(", at {}", p.url));
+            }
+        }
         s.push_str(if self.evidence_on { ", evidence on" } else { ", evidence off" });
         if crate::vision::enabled() {
             s.push_str(", pictures on");

@@ -105,6 +105,9 @@ pub fn apply(ctx: &egui::Context) {
         s.spacing.item_spacing = egui::vec2(10.0, 10.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);
         s.spacing.interact_size.y = 30.0;
+        // scroll bars take their own room instead of lying over the content
+        s.spacing.scroll = egui::style::ScrollStyle::solid();
+        s.spacing.scroll.bar_width = 9.0;
         s.text_styles.insert(TextStyle::Body, egui::FontId::proportional(15.0));
         s.text_styles.insert(TextStyle::Button, egui::FontId::proportional(14.5));
         s.text_styles.insert(TextStyle::Heading, egui::FontId::new(24.0, bold_family()));
