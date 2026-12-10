@@ -1,7 +1,7 @@
 //! The CDP wire client: one websocket, request/response matching, events, timeouts.
 
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Result, anyhow, bail};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json, value::RawValue};
@@ -65,7 +65,18 @@ impl Cdp {
         // process, so there is nothing to defend against; huge pages are cut by a node ceiling
         // (see session::nav) before they get to a size that hurts.
         let cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default().max_message_size(None).max_frame_size(None);
-        let (ws, _) = tokio_tungstenite::connect_async_with_config(ws_url, Some(cfg), false).await.context("ws connect")?;
+        // a browser that has just started may not accept the connection yet: a few quick retries
+        let mut tries = 0;
+        let (ws, _) = loop {
+            match tokio_tungstenite::connect_async_with_config(ws_url, Some(cfg.clone()), false).await {
+                Ok(c) => break c,
+                Err(e) if tries >= 8 => return Err(anyhow!("could not connect to the browser's debugging port ({e})")),
+                Err(_) => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                }
+            }
+        };
         let (mut sink, mut stream) = ws.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
         let pending: Pending = Arc::default();

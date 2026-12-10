@@ -38,6 +38,12 @@ async fn main() -> Result<()> {
         bail!("usage: aib <url> [--json] | aib open <url> and other page commands (aib help) | aib mcp | aib login [url] | aib clear [site] [--yes]");
     };
 
+    // a first word that is no command and no address is a mistyped command, not a page to open
+    if !url.contains(['.', ':', '/']) && !url.eq_ignore_ascii_case("localhost") {
+        bail!("unknown command {url:?}{} (`aib help` lists the commands)", cli::closest_command(url).map(|c| format!(", did you mean {c:?}?")).unwrap_or_default());
+    }
+    let url = &mcp::normalize_url(url);
+
     let t0 = Instant::now();
     let mut s = Session::start(cdp::Mode::Headless, None).await?;
     let t_launch = t0.elapsed();

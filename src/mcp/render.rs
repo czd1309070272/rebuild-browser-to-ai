@@ -63,7 +63,12 @@ pub(super) fn render(head: &str, lines: &[String], pageno: usize, budget: usize)
     }
     let (a, b) = pages[pageno - 1];
     let total_chars: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
-    let mut out = format!("{head}\n[page {pageno}/{total}, {total_chars} chars total]\n\n");
+    // one page needs no page counter
+    let mut out = if total == 1 {
+        format!("{head}\n\n")
+    } else {
+        format!("{head}\n[page {pageno}/{total}, {total_chars} chars total]\n\n")
+    };
     for l in &lines[a..b] {
         out.push_str(l);
         out.push('\n');
@@ -124,15 +129,42 @@ pub(super) fn render_changes(
         return None;
     }
     let mut out = format!("{head}\n");
-    if changed.is_empty() {
+    if changed.is_empty() && gone == 0 {
         out.push_str(&format!(
-            "[the page did not change visibly ({} lines, {gone} gone); ids are as before; read shows the whole page]\n",
+            "[nothing on the page changed ({} lines); ids are as before]\n",
             lines.len()
         ));
         return Some(out);
     }
+    if changed.is_empty() {
+        // lines only disappeared: say which (a closed dialog, a removed row)
+        let mut owed2: std::collections::HashMap<&str, usize> = left.clone();
+        out.push_str(&format!(
+            "[changed: {gone} lines gone, nothing new; other lines and their ids as before]\n"
+        ));
+        let mut shown = 0usize;
+        // a dialog that closed: its marker line says it all, not every line it held
+        if let Some(d) = before.iter().find(|l| l.starts_with("-- ") && l.contains("dialog") && owed2.get(l.as_str()).is_some_and(|n| *n > 0)) {
+            let name = d.trim_start_matches("-- ").split(':').next().unwrap_or("dialog");
+            out.clear();
+            out.push_str(&format!("{head}\n[{name} closed ({gone} lines gone); ids of the rest are as before, read shows the whole page]\n"));
+            return Some(out);
+        }
+        for l in before {
+            if shown >= 4 {
+                out.push_str("[… more lines gone]\n");
+                break;
+            }
+            if let Some(n) = owed2.get_mut(l.as_str()).filter(|n| **n > 0) {
+                *n -= 1;
+                out.push_str(&format!("gone: {}\n", l.chars().take(110).collect::<String>()));
+                shown += 1;
+            }
+        }
+        return Some(out);
+    }
     out.push_str(&format!(
-        "[page changed by this action: {} new or different lines of {}, {gone} gone; the other lines and their ids are as before, read shows the whole page]\n\n",
+        "[changed: {} new or different lines of {}, {gone} gone; other lines and their ids as before]\n\n",
         changed.len(),
         lines.len()
     ));

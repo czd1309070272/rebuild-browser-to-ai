@@ -82,6 +82,25 @@ pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
     out
 }
 
+/// The command a mistyped word most likely meant (an edit distance of at most 2).
+pub fn closest_command(word: &str) -> Option<&'static str> {
+    fn distance(a: &str, b: &str) -> usize {
+        let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+        let mut row: Vec<usize> = (0..=b.len()).collect();
+        for i in 1..=a.len() {
+            let mut prev = row[0];
+            row[0] = i;
+            for j in 1..=b.len() {
+                let keep = row[j];
+                row[j] = (row[j] + 1).min(row[j - 1] + 1).min(prev + usize::from(a[i - 1] != b[j - 1]));
+                prev = keep;
+            }
+        }
+        row[b.len()]
+    }
+    args::COMMANDS.iter().map(|c| (distance(word, c), *c)).filter(|(d, _)| *d <= 2).min().map(|(_, c)| c)
+}
+
 pub async fn run(args: Vec<String>) -> Result<()> {
     let cmd = args[0].as_str();
     // `aib click --help`, `aib click -h`, `aib help click`: that command's usage, nothing else runs

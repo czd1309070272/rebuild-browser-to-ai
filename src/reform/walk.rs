@@ -184,6 +184,18 @@ impl<'a> Ctx<'a> {
             }
         }
 
+        // a dialog or modal: say so, because it sits in front of the page and takes the clicks
+        {
+            let role = self.attr(i, "role").unwrap_or("");
+            let modal = self.attr(i, "aria-modal") == Some("true");
+            if laid_out && (name == "dialog" || matches!(role, "dialog" | "alertdialog") || modal) {
+                let label = self.attr(i, "aria-label").or_else(|| self.attr(i, "title")).map(str::trim).filter(|l| !l.is_empty()).map(|l| format!(" {l:?}")).unwrap_or_default();
+                self.flush();
+                self.put(&format!("-- {}{label}: in front of the page, covers what is behind it --", if modal || name == "dialog" { "modal dialog" } else { "dialog" }));
+                self.flush();
+            }
+        }
+
         // ---- upload areas (a hidden file input dressed up as an area, or a drop target) ----
         if let Some(&input) = self.upload_zone.get(&i) {
             let extras = self.field_extras_flags(input);
@@ -600,8 +612,10 @@ impl<'a> Ctx<'a> {
                 _ => inputs += 1,
             }
         }
-        if chars < 300 && links + buttons + inputs < 6 {
-            self.lines.extend(seg); // small: keep inline
+        // a dialog is what the user is working in right now: never folded away
+        let dialog = name == "dialog" || matches!(role, "dialog" | "alertdialog") || self.attr(i, "aria-modal") == Some("true");
+        if dialog || (chars < 300 && links + buttons + inputs < 6) {
+            self.lines.extend(seg); // small, or a dialog: keep inline
             return;
         }
         let kind = if role.is_empty() { name } else { role };

@@ -119,9 +119,11 @@ const MAX_CLICK_LABEL: usize = 80;
 /// pictures without a description, icon-only controls) and give those places ids to look at.
 pub fn reform(snap: &Snapshot, vision: bool, prior: Option<IdMemory>) -> Option<Reformed> {
     let doc = snap.documents.first()?;
-    // ids carry over only for the same document address
+    // ids carry over only for the same page: the same address, or the same path with another query
+    // or #fragment (a filter, a dialog opened through the address)
     let url = snap.strings.get(doc.document_url.max(0) as usize).map_or("", |s| s.as_str());
-    let prior = prior.filter(|m| m.url == url);
+    let path = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_string();
+    let prior = prior.filter(|m| m.url == url || path(&m.url) == path(url));
     let r = Ctx::new(snap, doc, vision, prior);
     Some(r.run())
 }

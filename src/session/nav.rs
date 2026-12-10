@@ -103,7 +103,18 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
         let r = self.cdp().send("Page.navigate", json!({"url": url}), self.s()).await?;
         let v: Value = serde_json::from_str(r.get())?;
         if let Some(e) = v.get("errorText").and_then(|e| e.as_str()) {
-            bail!("navigation failed: {e}");
+            let why = match e {
+                "net::ERR_CONNECTION_REFUSED" => "nothing is listening at that address (is the server running, is the port right?)",
+                "net::ERR_NAME_NOT_RESOLVED" => "the host name was not found (typo, or no network)",
+                "net::ERR_UNSAFE_PORT" => "the browser refuses to connect to that port; use another one",
+                "net::ERR_CONNECTION_TIMED_OUT" | "net::ERR_TIMED_OUT" => "the server did not answer in time",
+                "net::ERR_CERT_AUTHORITY_INVALID" | "net::ERR_CERT_COMMON_NAME_INVALID" | "net::ERR_CERT_DATE_INVALID" => {
+                    "the site's certificate is not valid; aib does not click through that"
+                }
+                _ => "",
+            };
+            let why = if why.is_empty() { String::new() } else { format!(": {why}") };
+            bail!("navigation failed: {e}{why}. The tab now shows the browser's error page, not the previous page; open another address");
         }
         // a change of the #fragment (or a pushState-style route) stays in the same document: the
         // browser answers without a loader id and no load event ever comes, so do not wait for one

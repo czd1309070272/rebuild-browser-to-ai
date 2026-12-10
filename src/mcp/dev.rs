@@ -438,6 +438,15 @@ pub(super) fn click_problem(d: &Value) -> Option<String> {
     if why.is_empty() { None } else { Some(format!("[dev] this click probably did nothing useful: {}. Call inspect id for the details.", why.join("; "))) }
 }
 
+/// Outside dev mode: only the one reason a click goes astray that the page text cannot show,
+/// something drawn on top of the element (a modal, a banner, a menu).
+pub(super) fn covered_note(d: &Value) -> Option<String> {
+    let c = d["covered"].as_str()?;
+    Some(format!(
+        "[this click landed on {c}, which covers the element, so the element itself was not clicked; close or dismiss that first (its own button, or press Escape)]"
+    ))
+}
+
 /// The `inspect` tool: why an element behaves as it does for the mouse.
 pub(super) async fn inspect(s: &mut Session, args: &Value) -> Result<String> {
     let Some(id) = args["id"].as_u64() else { bail!("missing integer `id`") };

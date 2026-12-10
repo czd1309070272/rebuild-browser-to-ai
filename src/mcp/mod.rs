@@ -237,6 +237,40 @@ pub async fn serve() -> Result<()> {
 /// How long a verification page gets to let a real browser through by itself.
 const CHALLENGE_WAIT_S: u64 = 12;
 
+/// An address typed without its scheme ("127.0.0.1:8765/a.html", "example.com/x") gets one: http
+/// for this machine and bare IP addresses, https for everything else. Anything that already has a
+/// scheme (or is a file path of the machine) is left as it is.
+pub(crate) fn normalize_url(raw: &str) -> String {
+    let u = raw.trim();
+    let lower = u.to_ascii_lowercase();
+    let schemes = ["about:", "data:", "file:", "chrome:", "blob:", "javascript:", "mailto:", "view-source:"];
+    let b = u.as_bytes();
+    let drive_path = b.len() > 2 && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/') && b[0].is_ascii_alphabetic();
+    if u.is_empty() || u.contains("://") || drive_path || schemes.iter().any(|s| lower.starts_with(s)) {
+        return u.to_string();
+    }
+    let authority = u.split(['/', '?', '#']).next().unwrap_or("");
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
+        _ => authority,
+    };
+    let local = host.eq_ignore_ascii_case("localhost") || host.trim_matches(['[', ']']).parse::<std::net::IpAddr>().is_ok();
+    format!("{}://{u}", if local { "http" } else { "https" })
+}
+
+/// The same page apart from the query and the #fragment (a filter, a dialog opened through the address).
+fn same_path(a: &str, b: &str) -> bool {
+    let cut = |u: &str| u.split(['?', '#']).next().unwrap_or("").to_string();
+    cut(a) == cut(b)
+}
+
+fn region_hash(lines: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lines.hash(&mut h);
+    h.finish()
+}
+
 fn string_arg(args: &Value, k: &str) -> Result<String> {
     args[k].as_str().map(str::to_owned).ok_or_else(|| anyhow!("missing string `{k}`"))
 }
@@ -265,6 +299,19 @@ async fn call_one(session: &mut Option<Session>, name: &str, args: &Value) -> Re
 }
 
 async fn call_inner(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
+    // an address without a scheme is completed (the browser would refuse it with a raw error)
+    let completed: Value;
+    let args = match (name, args["url"].as_str()) {
+        ("open", Some(raw)) if normalize_url(raw) != raw => {
+            completed = {
+                let mut a = args.clone();
+                a["url"] = json!(normalize_url(raw));
+                a
+            };
+            &completed
+        }
+        _ => args,
+    };
     let mut temp_note: Option<&str> = None;
     if session.is_none() {
         let mode = if std::env::var("AIB_HEADED").is_ok_and(|v| v == "1") { Mode::Visible } else { Mode::Headless };
@@ -340,6 +387,12 @@ sign-ins and cookies from it are not kept",
     let before_lines: Option<(String, Vec<String>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.lines.clone())))
         .flatten();
+    // what the collapsed regions held, to say when an action changed one of them
+    let before_regions: Vec<u64> = if before_lines.is_some() {
+        s.last.as_ref().map(|p| p.regions.iter().map(|r| region_hash(&r.lines)).collect()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     match name {
         "open" if opened => {}
@@ -476,11 +529,10 @@ Sign-ins on {host} are gone; reload or open the site to continue."
         }
         "click" => {
             let id = uint("id").map_err(|_| anyhow!("missing integer `id` (or a `target`)"))?;
-            // dev mode: look at what is under the pointer before clicking, say so afterwards
-            if crate::dev::enabled() {
-                if let Ok(d) = s.diagnose(id).await {
-                    click_note = dev::click_problem(&d);
-                }
+            // look at what is under the pointer before clicking, say so afterwards: dev mode tells
+            // every reason a click can fail, other modes only that something covers the element
+            if let Ok(d) = s.diagnose(id).await {
+                click_note = if crate::dev::enabled() { dev::click_problem(&d) } else { dev::covered_note(&d) };
             }
             s.click(id).await?
         }
@@ -590,6 +642,11 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     }
     let s = session.as_ref().unwrap();
     let page = s.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
+    // the browser's own error page (a refused or failed open): not worth a page of text in the
+    // browser's language with clickable help links
+    if page.url.starts_with("chrome-error:") {
+        return Ok("[the tab shows the browser's error page: the last address could not be loaded. open another address]".into());
+    }
 
     let (head, lines): (String, &[String]) = match region {
         Some(r) => {
@@ -615,15 +672,57 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     // an action that left the page where it was: only the lines that differ from before
     let mut diff_out: Option<String> = None;
     if let (Some((u, old)), None, None) = (&before_lines, region, section) {
-        if *u == page.url && page.challenge.is_none() && std::env::var("AIB_ACTION_DIFF").map_or(true, |v| v != "off") {
-            diff_out = render_changes(&head, lines, old, budget);
+        // same page: the same address, or the same path with another query (a filter, a dialog
+        // opened through the address); the address is named when it differs
+        if same_path(u, &page.url) && page.challenge.is_none() && std::env::var("AIB_ACTION_DIFF").map_or(true, |v| v != "off") {
+            let short;
+            let diff_head = if *u == page.url {
+                short = head.lines().next().unwrap_or("").to_string(); // title only: the address is the same
+                short.as_str()
+            } else {
+                head.as_str()
+            };
+            diff_out = render_changes(diff_head, lines, old, budget);
         }
     }
     let diffed = diff_out.is_some();
-    let mut out = if let Some(d) = diff_out {
+    let mut out = if let Some(mut d) = diff_out {
+        // a change inside a collapsed region would otherwise read as "nothing changed"
+        let moved: Vec<String> = page
+            .regions
+            .iter()
+            .filter(|r| !before_regions.contains(&region_hash(&r.lines)))
+            .map(|r| r.id.to_string())
+            .collect();
+        if !moved.is_empty() {
+            // "nothing changed" would be wrong: something did, in a part that is folded away
+            if let Some(a) = d.find("[nothing on the page changed") {
+                let end = d[a..].find("]\n").map_or(d.len(), |e| a + e + 2);
+                d.replace_range(a..end, "");
+            }
+        }
+        if (1..=4).contains(&moved.len()) {
+            d.push_str(&format!("[collapsed region {} changed or is new: expand {}]\n", moved.join(", "), moved[0]));
+        } else if moved.len() > 4 {
+            d.push_str(&format!("[{} collapsed regions changed or are new: expand N to look]\n", moved.len()));
+        }
         d
     } else if let (Some((top, vh, doc_h)), None) = (scrolled, region) {
-        render_viewport(&head, page, &s.last_view, prev_keys.as_ref(), top, vh, doc_h, budget, &mut shown_now)
+        if doc_h <= vh + 2.0 && top <= 0.0 {
+            // a page that does not scroll: the whole page is on screen, not worth printing again
+            let boxes: Vec<&String> = page.lines.iter().filter(|l| l.contains(" scrollbox ")).take(4).collect();
+            let mut m = format!("{head}\n[this page does not scroll: all of it ({} px) is on screen already, read shows it]\n", doc_h as i64);
+            if !boxes.is_empty() {
+                m.push_str("boxes with their own scrollbar (scroll --id N moves one):\n");
+                for b in boxes {
+                    m.push_str(b);
+                    m.push('\n');
+                }
+            }
+            m
+        } else {
+            render_viewport(&head, page, &s.last_view, prev_keys.as_ref(), top, vh, doc_h, budget, &mut shown_now)
+        }
     } else {
         render(&head, lines, pageno, budget)
     };
@@ -649,6 +748,11 @@ Sign-ins on {host} are gone; reload or open the site to continue."
 {}", list.join("
 "));
             }
+        }
+    }
+    if let Some((u, _)) = &before_lines {
+        if !same_path(u, &page.url) && page.challenge.is_none() {
+            out = format!("(this action moved to another page: ids of the previous page do not apply here, use the ones below)\n{out}");
         }
     }
     if let Some(n) = target_note {
@@ -701,4 +805,25 @@ Sign-ins on {host} are gone; reload or open the site to continue."
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::{normalize_url, same_path};
+
+    #[test]
+    fn addresses_get_a_scheme() {
+        assert_eq!(normalize_url("127.0.0.1:8765/a.html"), "http://127.0.0.1:8765/a.html");
+        assert_eq!(normalize_url("localhost:3000"), "http://localhost:3000");
+        assert_eq!(normalize_url("example.com/x?y=1"), "https://example.com/x?y=1");
+        assert_eq!(normalize_url("https://a.test/"), "https://a.test/");
+        assert_eq!(normalize_url("about:blank"), "about:blank");
+        assert_eq!(normalize_url("D:\\pages\\a.html"), "D:\\pages\\a.html");
+    }
+
+    #[test]
+    fn same_page_ignores_query_and_fragment() {
+        assert!(same_path("http://a/x?q=1", "http://a/x?q=2#h"));
+        assert!(!same_path("http://a/x", "http://a/y"));
+    }
 }

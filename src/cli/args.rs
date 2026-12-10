@@ -503,7 +503,7 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
                 } else if let Ok(n) = a.parse::<f64>() {
                     amount = Some(n);
                 } else {
-                    bail!("usage: aib scroll [down|up|top|bottom] [screens]");
+                    bail!("scroll: {a:?} is not a direction (down, up, top or bottom; sideways scrolling is not supported) or a number of screens. usage: aib scroll [down|up|top|bottom] [screens] [--id N]");
                 }
             }
             if let Some(d) = dir {
