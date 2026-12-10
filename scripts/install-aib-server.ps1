@@ -20,5 +20,5 @@ $target = Join-Path $Dir 'aib.exe'
 Get-Process aib -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $target } | ForEach-Object { $_.Kill(); $_.WaitForExit(5000) | Out-Null }
 Copy-Item -Force $Exe $target
 & $target serve --listen "0.0.0.0:$Port" --allow $Allow --install
-Start-Process -WindowStyle Hidden -FilePath $target -ArgumentList 'serve'
+& $target serve --start
 Write-Host "`nThe server is running. To stop it: Task Manager > aib.exe, or  $target serve --uninstall  to also remove the startup entry."

@@ -264,6 +264,9 @@ fn banner(c: &ServerConfig) {
 }
 
 pub async fn serve_cmd(p: &args::Parsed) -> Result<()> {
+    if p.on.contains("hidden") {
+        hide_console();
+    }
     if p.on.contains("uninstall") {
         return startup(false, None);
     }
@@ -278,8 +281,11 @@ pub async fn serve_cmd(p: &args::Parsed) -> Result<()> {
     if p.on.contains("install") {
         startup(true, Some(&c))?;
         banner(&c);
-        println!("\nInstalled: the server starts when you sign in to Windows. Start it now with: aib serve");
+        println!("\nInstalled: the server starts when you sign in to Windows. Start it now, in the background: aib serve --start");
         return Ok(());
+    }
+    if p.on.contains("start") {
+        return start_in_background(&c);
     }
     let listener = TcpListener::bind(&c.listen).await.map_err(|e| anyhow!("cannot listen on {}: {e} (is another aib serve running, or the port in use?)", c.listen))?;
     banner(&c);
@@ -349,6 +355,67 @@ async fn handle(sock: TcpStream, token: &str) {
 
 // ---- starting with Windows ----
 
+/// Take this process's console window off the screen (a server that started at sign-in should not
+/// leave a black window on the desktop).
+fn hide_console() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleWindow() -> *mut std::ffi::c_void;
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindow(hwnd: *mut std::ffi::c_void, cmd: i32) -> i32;
+        }
+        // SAFETY: plain Win32 calls on this process's own console window; no window is harmless.
+        unsafe {
+            let w = GetConsoleWindow();
+            if !w.is_null() {
+                ShowWindow(w, 0); // SW_HIDE
+            }
+        }
+    }
+}
+
+/// Start the server now, in the background, out of the shell this was typed in (a server started
+/// from an SSH session would end with it): Windows' own task scheduler runs it, once, as this user.
+fn start_in_background(c: &ServerConfig) -> Result<()> {
+    if !cfg!(windows) {
+        bail!("--start is for Windows; on other systems run `aib serve` from your own service manager (or nohup)");
+    }
+    use std::process::Command;
+    let port: u16 = c.listen.rsplit_once(':').and_then(|(_, p)| p.parse().ok()).unwrap_or(DEFAULT_PORT);
+    let up = || std::net::TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), Duration::from_millis(400)).is_ok();
+    if up() {
+        println!("The server is already running on port {port}.");
+        return Ok(());
+    }
+    let exe = std::env::current_exe()?;
+    let exe = exe.display().to_string().trim_start_matches(r"\\?\").to_string();
+    const TASK: &str = "aib-server-start";
+    let made = Command::new("schtasks").args(["/create", "/tn", TASK, "/tr", &format!("\"{exe}\" serve --hidden"), "/sc", "once", "/st", "23:59", "/f"]).output()?;
+    if !made.status.success() {
+        bail!("could not schedule the start: {}", String::from_utf8_lossy(&made.stderr).trim());
+    }
+    let ran = Command::new("schtasks").args(["/run", "/tn", TASK]).output()?;
+    if !ran.status.success() {
+        let _ = Command::new("schtasks").args(["/delete", "/tn", TASK, "/f"]).output();
+        bail!("could not start it: {}", String::from_utf8_lossy(&ran.stderr).trim());
+    }
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while std::time::Instant::now() < end && !up() {
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let _ = Command::new("schtasks").args(["/delete", "/tn", TASK, "/f"]).output(); // it has done its job
+    if up() {
+        println!("The server is running in the background on port {port}.");
+        Ok(())
+    } else {
+        bail!("the server did not come up within 10 s (run `aib serve` in a window to see why)")
+    }
+}
+
 /// A startup entry for the signed-in user (no administrator needed): a hidden window that runs
 /// `aib serve`. The saved configuration (token, port, allow list) is what it uses.
 fn startup(on: bool, c: Option<&ServerConfig>) -> Result<()> {
@@ -364,22 +431,21 @@ fn startup(on: bool, c: Option<&ServerConfig>) -> Result<()> {
     }
     let exe = std::env::current_exe()?;
     let exe = exe.display().to_string().trim_start_matches(r"\\?\").to_string();
-    let cmd = format!(
-        "powershell.exe -NoProfile -WindowStyle Hidden -Command \"Start-Process -WindowStyle Hidden -FilePath '{exe}' -ArgumentList 'serve'\""
-    );
+    let cmd = format!("\"{exe}\" serve --hidden");
     let out = Command::new("reg").args(["add", KEY, "/v", "AibServer", "/t", "REG_SZ", "/d", &cmd, "/f"]).output()?;
     if !out.status.success() {
         bail!("could not write the startup entry: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
     // the first time it listens Windows asks to allow it through the firewall; with administrator
-    // rights the rule can be made here
+    // rights the rule can be made here: any network profile (a home network is often classed as
+    // Public), but only from the local subnet (and Tailscale's range)
     if let Some(c) = c {
         let port = c.listen.rsplit_once(':').map(|(_, p)| p).unwrap_or("7799");
         let rule = Command::new("netsh")
-            .args(["advfirewall", "firewall", "add", "rule", "name=aib server", "dir=in", "action=allow", "protocol=TCP", &format!("localport={port}"), "profile=private", &format!("program={exe}")])
+            .args(["advfirewall", "firewall", "add", "rule", "name=aib server", "dir=in", "action=allow", "protocol=TCP", &format!("localport={port}"), "profile=any", "remoteip=LocalSubnet,100.64.0.0/10", &format!("program={exe}")])
             .output();
         if !rule.is_ok_and(|o| o.status.success()) {
-            println!("(No firewall rule was added: that needs administrator rights. When the server first listens, allow it for private networks in the Windows dialog, or run this once as administrator:\n netsh advfirewall firewall add rule name=\"aib server\" dir=in action=allow protocol=TCP localport={port} profile=private)");
+            println!("(No firewall rule was added: that needs administrator rights. When the server first listens, allow it in the Windows dialog, or run this once as administrator:\n netsh advfirewall firewall add rule name=\"aib server\" dir=in action=allow protocol=TCP localport={port} profile=any remoteip=LocalSubnet,100.64.0.0/10)");
         }
     }
     Ok(())

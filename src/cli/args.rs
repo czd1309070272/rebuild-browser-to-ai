@@ -59,7 +59,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
   aib evidence [on|off|status]    the evidence trail: a screenshot and a log line per step, saved for the user (never shown to you); on by default
   aib status | aib stop [--all]   running sessions; close a session's browser
-  aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--install|--uninstall|--show|--regen-token]
+  aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--start|--install|--uninstall|--show|--regen-token]
                                   on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
   aib remote add <name> <host[:port]> <token> | list | remove <name> | ping <name>   the computers this one may control
   --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
@@ -265,6 +265,8 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("install", "install", On),
         o("uninstall", "uninstall", On),
         o("show", "show", On),
+        o("start", "start", On),
+        o("hidden", "hidden", On),
         o("regen-token", "regen-token", On),
     ];
     static FILL: &[Opt] = &[o("fields", "", Str)]; // a JSON list, read by hand
