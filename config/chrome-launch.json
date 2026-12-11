@@ -1,0 +1,30 @@
+{
+  "common": [
+    "--remote-debugging-port=0",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-background-networking",
+    "--disable-sync",
+    "--disable-default-apps",
+    "--disable-component-update",
+    "--disable-renderer-backgrounding",
+    "--mute-audio",
+    "--hide-scrollbars",
+    "about:blank"
+  ],
+  "visible_features": "--disable-features=Translate,MediaRouter",
+  "automated_view_features": "--disable-features=Translate,MediaRouter,IsolateOrigins,site-per-process",
+  "headless": [
+    "--headless=new"
+  ],
+  "embedded_frames": [
+    "--disable-site-per-process",
+    "--disable-site-isolation-trials"
+  ],
+  "without_images": "--blink-settings=imagesEnabled=false",
+  "windowed": [
+    "--disable-backgrounding-occluded-windows",
+    "--disable-background-timer-throttling"
+  ]
+}

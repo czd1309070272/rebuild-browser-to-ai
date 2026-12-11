@@ -265,10 +265,24 @@ mod find_tests {
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaunchArgs {
+    common: Vec<String>,
+    visible_features: String,
+    automated_view_features: String,
+    headless: Vec<String>,
+    embedded_frames: Vec<String>,
+    without_images: String,
+    windowed: Vec<String>,
+}
+
 impl Browser {
     /// `profile`: reuse the one from a previous browser (hand-off); `None` acquires the default
     /// persistent profile.
     pub async fn launch(mode: Mode, profile: Option<Profile>) -> Result<Self> {
+        let args: LaunchArgs = serde_json::from_str(include_str!("../../config/chrome-launch.json"))
+            .context("parse bundled Chrome launch configuration")?;
         let exe = find_chrome()?;
         let profile = profile.unwrap_or_else(Profile::acquire);
         std::fs::create_dir_all(&profile.path)?;
@@ -280,40 +294,22 @@ impl Browser {
         let _ = std::fs::remove_file(profile.path.join("DevToolsActivePort"));
 
         let mut cmd = Command::new(exe);
-        cmd.args([
-            "--remote-debugging-port=0",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-extensions",
-            "--disable-background-networking",
-            "--disable-sync",
-            "--disable-default-apps",
-            "--disable-component-update",
-            "--disable-renderer-backgrounding",
-            // (a switch given twice keeps only the last value: everything goes in this one)
-            if mode == Mode::Visible { "--disable-features=Translate,MediaRouter" } else { "--disable-features=Translate,MediaRouter,IsolateOrigins,site-per-process" },
-            "--mute-audio",
-            "--hide-scrollbars",
-            "about:blank",
-        ]);
+        cmd.args(&args.common);
+        cmd.arg(if mode == Mode::Visible { &args.visible_features } else { &args.automated_view_features });
         match mode {
             Mode::Headless => {
-                cmd.arg("--headless=new");
-                // embedded frames (a payment or code widget, an embedded form) stay in the page's
-                // process, so their content is in the same DOM snapshot and clickable like the rest
-                cmd.args(["--disable-site-per-process", "--disable-site-isolation-trials"]);
-                // pictures only cost time, unless the reader can look at them
+                cmd.args(&args.headless);
+                cmd.args(&args.embedded_frames);
                 if !crate::vision::enabled() {
-                    cmd.arg("--blink-settings=imagesEnabled=false");
+                    cmd.arg(&args.without_images);
                 }
             }
             Mode::Background | Mode::Visible => {
-                // a window nobody looks at must not be throttled (it is the AI's view)
-                cmd.args(["--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling"]);
+                cmd.args(&args.windowed);
                 cmd.arg(format!("--window-size={},{}", WINDOW.0, WINDOW.1));
                 if mode == Mode::Background {
                     cmd.arg(format!("--window-position={},{}", OFFSCREEN.0, OFFSCREEN.1));
-                    cmd.args(["--disable-site-per-process", "--disable-site-isolation-trials"]); // the AI's view, as in headless
+                    cmd.args(&args.embedded_frames);
                 }
             }
         }
