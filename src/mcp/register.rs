@@ -7,7 +7,7 @@
 //! something that will not let go), MCP keeps working exactly as before — it just stays invisible
 //! to `aib status` and the launcher, as it always has been.
 
-use crate::cli::{lock, state_dir, token, valid_name};
+use crate::cli::{ALL_TOOLS, DAEMON_TOOLS, call_uses_target, lock, state_dir, token, valid_name};
 use crate::mcp::Runner;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -86,6 +86,29 @@ impl Registration {
                     r.close().await;
                 }
                 json!({"ok": true, "text": "the browser is closed (this is an MCP connection, not a background process, so it keeps running; the next tool call opens a new browser)"})
+            }
+            // the same tool call a CLI daemon answers (`aib evidence off --session mcp-123`, and
+            // so on): the launcher's evidence switch on a session uses exactly this.
+            "call" => {
+                let tool = req["name"].as_str().unwrap_or("").to_string();
+                if !ALL_TOOLS.contains(&tool.as_str()) {
+                    json!({"ok": false, "text": format!("{tool:?} is not a command of the command line")})
+                } else if (DAEMON_TOOLS.contains(&tool.as_str()) || call_uses_target(&req["args"])) && !crate::dev::enabled() {
+                    json!({"ok": false, "text": format!(
+                        "development mode is off in this MCP connection, so {} is not available.",
+                        if DAEMON_TOOLS.contains(&tool.as_str()) { format!("`{}`", tool.replace('_', "-")) } else { "naming an element by what it is (--testid, --css, --text, --role)".into() }
+                    )})
+                } else {
+                    match runner {
+                        Some(r) => {
+                            let o = r.run(&tool, &req["args"]).await;
+                            let res = json!({"ok": o.ok, "text": o.text});
+                            r.after(&o).await;
+                            res
+                        }
+                        None => json!({"ok": false, "text": "no browser"}),
+                    }
+                }
             }
             other => json!({"ok": false, "text": format!("unknown request {other:?}")}),
         };

@@ -15,6 +15,9 @@ use crate::mcp::Runner;
 use anyhow::{Result, anyhow, bail};
 use args::{DEV_TOOLS, HELP, TOOLS, build, command_help, is_dev_command, parse, uses_target};
 pub use args::is_command;
+/// So the MCP server's own registration (`mcp::register`) can gate a `call` the same way this
+/// background process does: the same tool whitelist and the same development-mode check.
+pub(crate) use args::{DEV_TOOLS as DAEMON_TOOLS, TOOLS as ALL_TOOLS, uses_target as call_uses_target};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

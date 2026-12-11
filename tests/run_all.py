@@ -6,7 +6,7 @@ Default binary: target/release/aib(.exe) (or the AIB_EXE variable). Needs Chrome
 Each suite prints PASS/FAIL lines and ends with ALL PASS; this script fails when one does not.
 The suites use their own temporary browser profiles and sessions, and clean up after themselves.
 """
-import os, socket, subprocess, sys, threading, time
+import os, shutil, socket, subprocess, sys, tempfile, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -22,8 +22,8 @@ def default_exe():
     return os.environ.get("AIB_EXE") or os.path.join(ROOT, "target", "release", name)
 
 
-def running_sessions(exe):
-    r = subprocess.run([exe, "status"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+def running_sessions(exe, env=None):
+    r = subprocess.run([exe, "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env)
     return {l.split(":")[0] for l in r.stdout.splitlines() if ": running (" in l or ": busy (" in l}
 
 
@@ -58,8 +58,12 @@ def main():
         print(f"usage: python tests/run_all.py [aib binary] [{'|'.join(SUITES)}] (binary: {exe}, exists: {os.path.isfile(exe)})")
         return 2
     srv, base = serve()
-    sessions_before = running_sessions(exe)
-    env = dict(os.environ, AIB_PROFILE="temp", AIB_EVIDENCE=os.path.join(HERE, "_evidence"))
+    # a home of its own: the real one may have a live `aib mcp` session registered in it (any open
+    # Claude window counts) since that also shows up in `aib status` now, and a suite that asserts
+    # "nothing is running" must not see someone else's session.
+    home = tempfile.mkdtemp()
+    env = dict(os.environ, AIB_PROFILE="temp", AIB_EVIDENCE=os.path.join(HERE, "_evidence"), AIB_HOME=home)
+    sessions_before = running_sessions(exe, env)
     failed = []
     for name in suites:
         t = time.time()
@@ -75,9 +79,10 @@ def main():
             failed.append(name)
             print("\n".join("     " + l for l in (bad or out.splitlines()[-8:])[:12]))
     # stop what the suites left running, and only that: sessions that were there before are someone else's
-    for name in running_sessions(exe) - sessions_before:
+    for name in running_sessions(exe, env) - sessions_before:
         subprocess.run([exe, "stop", "--session", name], capture_output=True, env=env)
     srv.shutdown()
+    shutil.rmtree(home, ignore_errors=True)
     print(f"\n{len(suites) - len(failed)}/{len(suites)} suites passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0
 

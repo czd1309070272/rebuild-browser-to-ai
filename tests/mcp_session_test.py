@@ -39,6 +39,14 @@ try:
         time.sleep(0.2)
     check("the mcp session shows up in `aib status`", ": running (" in out and "via mcp" in out, out)
 
+    code, out = aib("status")
+    name = next((l.split(":")[0] for l in out.splitlines() if ": running (" in l), None)
+    check("found its name in `aib status`", name is not None, out)
+    code, out = aib("evidence", "off", "--session", name)
+    check("a generic `call` (the launcher's evidence switch) reaches it", code == 0 and "evidence" in out, out)
+    code, out = aib("evidence", "status", "--session", name)
+    check("...and the change stuck", "off" in out, out)
+
     code, out = aib("stop", "--all")
     check("stop reaches it", "stopped" in out, out)
 
