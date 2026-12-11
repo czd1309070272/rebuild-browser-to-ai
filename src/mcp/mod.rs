@@ -12,9 +12,11 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
 
 mod dev;
 mod flow;
+mod register;
 mod render;
 mod shot;
 mod steps;
@@ -285,8 +287,22 @@ pub async fn serve(remote: Option<crate::cli::remote::Remote>) -> Result<()> {
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
     let mut out = tokio::io::stdout();
     let mut runner = if remote.is_none() { Some(Runner::new().await) } else { None };
+    // A side door so this session shows up next to CLI ones in `aib status` / the launcher, and
+    // can be stopped from there too. Only for a local session: a `--remote` one already shows up
+    // through that other computer's own server.
+    let reg = if runner.is_some() { register::start().await } else { None };
 
-    while let Some(line) = lines.next_line().await? {
+    loop {
+        let line = tokio::select! {
+            l = lines.next_line() => l?,
+            conn = accept(&reg) => {
+                if let (Ok(sock), Some(r)) = (conn, &reg) {
+                    r.handle(sock, &mut runner).await;
+                }
+                continue;
+            }
+        };
+        let Some(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
@@ -340,10 +356,22 @@ pub async fn serve(remote: Option<crate::cli::remote::Remote>) -> Result<()> {
         }
     }
 
+    if let Some(r) = reg {
+        r.forget();
+    }
     if let Some(mut r) = runner {
         r.close().await;
     }
     Ok(())
+}
+
+/// The registration's listener, or a future that never resolves when there is none (so `select!`
+/// just never picks this branch instead of needing a guard on it).
+async fn accept(reg: &Option<register::Registration>) -> std::io::Result<TcpStream> {
+    match reg {
+        Some(r) => r.accept().await,
+        None => std::future::pending().await,
+    }
 }
 
 /// One tool call on another computer.

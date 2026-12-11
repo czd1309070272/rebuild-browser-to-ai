@@ -17,6 +17,7 @@
 !/tests/recover_test.py
 !/tests/tabs_test.py
 !/tests/remote_test.py
+!/tests/mcp_session_test.py
 !/tests/tabs.html
 !/tests/tab_child.html
 !/tests/actiondiff.html

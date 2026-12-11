@@ -25,11 +25,13 @@ const IDLE_DEFAULT_S: u64 = 1800;
 const REPLY_WAIT: Duration = Duration::from_secs(130); // a tool call is capped at 90 s on the daemon side
 const STEPS_WAIT: Duration = Duration::from_secs(200); // a batch of steps at 195 s
 
-fn state_dir() -> PathBuf {
+/// Also used by the MCP server (`mcp::register`) to put its own session next to the CLI's, so
+/// `aib status` and the launcher see both the same way.
+pub(crate) fn state_dir() -> PathBuf {
     crate::home::root().join("daemon")
 }
 
-fn valid_name(n: &str) -> bool {
+pub(crate) fn valid_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 40 && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
@@ -43,7 +45,7 @@ fn read_state(name: &str) -> Option<State> {
     Some(State { port: u16::try_from(v["port"].as_u64()?).ok()?, token: v["token"].as_str()?.to_string() })
 }
 
-fn token() -> String {
+pub(crate) fn token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     (0u8..2)
@@ -317,12 +319,12 @@ async fn stop(name: &str, all: bool) -> Result<()> {
 // ---- the background process ----
 
 #[cfg(windows)]
-fn lock(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
     use std::os::windows::fs::OpenOptionsExt;
     std::fs::OpenOptions::new().write(true).create(true).share_mode(0).open(path).ok() // exclusive while held
 }
 #[cfg(not(windows))]
-fn lock(path: &Path) -> Option<std::fs::File> {
+pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
     std::fs::OpenOptions::new().write(true).create(true).open(path).ok()
 }
 
