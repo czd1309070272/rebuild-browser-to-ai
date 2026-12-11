@@ -3,7 +3,6 @@
 
 mod cdp;
 mod cli;
-mod dash;
 mod dev;
 mod evidence;
 mod home;

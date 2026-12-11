@@ -34,18 +34,15 @@ pub struct Outcome {
     /// a JPEG, for the tools that return a picture
     pub picture: Option<Vec<u8>>,
     pub ms: u128,
-    seq: Option<u64>,
     info: (String, Value, bool, u128), // for the evidence trail
 }
 
-/// The browser session and the side channels around it (watch page, evidence trail).
+/// The browser session and the side channels around it (the evidence trail).
 pub struct Runner {
     session: Option<Session>,
-    dash: Option<crate::dash::Shared>,
     evidence: Option<crate::evidence::Evidence>,
     /// recording now (the folder is kept while it is switched off)
     evidence_on: bool,
-    announced: bool,
     /// where the browser was after the last step that changed the page: what a new browser needs
     checkpoint: Option<crate::session::Checkpoint>,
     /// the browser froze or died: the next call starts a new one there
@@ -61,22 +58,18 @@ fn needs_old_ids(name: &str, args: &Value) -> bool {
 
 impl Runner {
     pub async fn new() -> Self {
-        let dash = crate::dash::start().await;
         let evidence = crate::evidence::Evidence::start();
         if let Some(e) = &evidence {
             eprintln!("aib: evidence (screenshot + log per action, not shown to the AI): {}", e.dir().display());
         }
         let evidence_on = evidence.is_some();
-        Self { session: None, dash, evidence, evidence_on, announced: false, checkpoint: None, recover: None }
+        Self { session: None, evidence, evidence_on, checkpoint: None, recover: None }
     }
 
-    /// What `aib status` and the launcher show about this process, after the pid: the watch page,
-    /// the evidence trail, the picture view.
+    /// What `aib status` and the launcher show about this process, after the pid: the evidence
+    /// trail, the picture view.
     pub fn status_text(&self) -> String {
         let mut s = String::new();
-        if let Some(d) = &self.dash {
-            s.push_str(&format!(", watch http://127.0.0.1:{}", d.lock().unwrap().port));
-        }
         if let Some(p) = self.session.as_ref().and_then(|s| s.last.as_ref()) {
             if !p.url.is_empty() && !p.url.contains(", ") {
                 s.push_str(&format!(", at {}", p.url));
@@ -90,7 +83,7 @@ impl Runner {
     }
 
     fn quick(name: &str, args: &Value, ok: bool, text: String) -> Outcome {
-        Outcome { ok, text, picture: None, ms: 0, seq: None, info: (name.to_string(), args.clone(), ok, 0) }
+        Outcome { ok, text, picture: None, ms: 0, info: (name.to_string(), args.clone(), ok, 0) }
     }
 
     /// The `evidence` tool: switch the trail on or off while running, or say where it is.
@@ -145,15 +138,6 @@ impl Runner {
         }
         let name = name;
         let args = args;
-        let watching = self.dash.as_ref().is_some_and(|d| d.lock().unwrap().watching());
-        // before an action on an element: where it is, and what the page looked like
-        let mut before: Option<(Option<[f64; 4]>, Option<(Vec<u8>, f64)>)> = None;
-        if watching && matches!(name, "click" | "type" | "select") {
-            if let (Some(s), Some(id)) = (self.session.as_ref(), args["id"].as_u64()) {
-                let bx = s.element_box(id as u32).await;
-                before = Some((bx, s.screenshot().await));
-            }
-        }
         let t = Instant::now();
         // no tool call may leave the AI waiting for ever, whatever the page does
         // (a batch keeps each of its steps to CALL_CAP itself, and the whole to its own limit)
@@ -212,48 +196,11 @@ impl Runner {
                 text = format!("{head}\n\n{text}");
             }
         }
-        let mut seq = None;
-        if let Some(d) = &self.dash {
-            let mut d = d.lock().unwrap();
-            let n = d.push(name, args, ms, ok, text.clone());
-            seq = Some(n);
-            if let Some((bx, shot)) = before {
-                if let Some(e) = d.event_mut(n) {
-                    e.target = bx;
-                    if let Some((img, vw)) = shot {
-                        e.before = Some(img);
-                        e.vw = vw;
-                    }
-                }
-            }
-            if !self.announced {
-                self.announced = true;
-                // at the end, so verification/login warnings stay on the first line
-                text = format!("{text}\n[the user can watch this browser live at http://127.0.0.1:{}]", d.port);
-            }
-        }
-        Outcome { ok, text, picture, ms, seq, info: (name.to_string(), args.clone(), ok, ms) }
+        Outcome { ok, text, picture, ms, info: (name.to_string(), args.clone(), ok, ms) }
     }
 
-    /// After the reply went out (so the AI never waits on it): page state + screenshot for the
-    /// watch page, and the evidence trail.
+    /// After the reply went out (so the AI never waits on it): the evidence trail.
     pub async fn after(&mut self, o: &Outcome) {
-        if let (Some(d), Some(seq), Some(s)) = (&self.dash, o.seq, self.session.as_ref()) {
-            let watching = d.lock().unwrap().watching();
-            let shot = if watching { s.screenshot().await } else { None };
-            let mut d = d.lock().unwrap();
-            if let Some(p) = &s.last {
-                d.url = p.url.clone();
-                d.title = p.title.clone();
-            }
-            d.headed = s.is_headed();
-            if let (Some((img, vw)), Some(e)) = (shot, d.event_mut(seq)) {
-                e.after = Some(img);
-                if e.vw == 0.0 {
-                    e.vw = vw;
-                }
-            }
-        }
         let (tool, targs, ok, ms) = &o.info;
         // where the page stands now, for a restart if it freezes (not after a call that failed)
         if *ok && (crate::evidence::Evidence::wants(tool) || self.checkpoint.is_none()) {

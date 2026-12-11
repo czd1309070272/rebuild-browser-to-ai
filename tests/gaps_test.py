@@ -8,7 +8,7 @@ def check(name, cond, extra=""):
 work = tempfile.mkdtemp(prefix="aib-gaps-")
 class S:
     def __init__(self):
-        env = dict(os.environ, AIB_PROFILE="temp", AIB_DASHBOARD_PORT="off", AIB_EVIDENCE="off", AIB_DEV="1")
+        env = dict(os.environ, AIB_PROFILE="temp", AIB_EVIDENCE="off", AIB_DEV="1")
         env.pop("AIB_VISION", None)
         self.p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env, cwd=work)
         self.n = 0

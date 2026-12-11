@@ -27,7 +27,6 @@ struct Sess {
     pid: String,
     dev: bool,
     pictures: bool,
-    watch: Option<String>,
     /// the page it is on
     at: Option<String>,
     evidence: Option<bool>,
@@ -340,11 +339,11 @@ fn read_sessions(exe: &std::path::Path) -> Vec<Sess> {
     out.lines().filter_map(parse_line).collect()
 }
 
-/// "name: running (pid 1, watch http://..., at https://..., evidence on)" or "name: busy (...)".
+/// "name: running (pid 1, at https://..., evidence on)" or "name: busy (...)".
 fn parse_line(l: &str) -> Option<Sess> {
     // a session that is starting or in the middle of a command does not answer for a moment
     if let Some((name, _)) = l.split_once(": busy (") {
-        return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, watch: None, at: None, evidence: None, busy: true });
+        return Some(Sess { name: name.to_string(), pid: String::new(), dev: false, pictures: false, at: None, evidence: None, busy: true });
     }
     let (name, rest) = l.split_once(": running (")?;
     let rest = rest.trim_end_matches(')');
@@ -354,7 +353,6 @@ fn parse_line(l: &str) -> Option<Sess> {
         pid: parts.first().map(|p| p.trim_start_matches("pid ").to_string()).unwrap_or_default(),
         dev: parts.contains(&"development mode"),
         pictures: parts.contains(&"pictures on"),
-        watch: parts.iter().find_map(|p| p.strip_prefix("watch ").map(str::to_string)),
         at: parts.iter().find_map(|p| p.strip_prefix("at ").map(str::to_string)),
         evidence: parts.iter().find_map(|p| match *p {
             "evidence on" => Some(true),
@@ -471,7 +469,6 @@ impl App {
         kit::caption(ui, "运行中");
         let mut stop: Option<String> = None;
         let mut evidence: Option<(String, bool)> = None;
-        let mut watch: Option<String> = None;
         if self.sessions.is_empty() && others.iter().any(|o| !o.2.is_empty()) {
             // the sessions are on the other computers: no need for the big empty card
             kit::card(ui, |ui| {
@@ -506,8 +503,7 @@ impl App {
                                 kit::pill(ui, "截图", ACCENT2);
                             }
                         });
-                        let w = s.watch.as_deref().map(|w| w.trim_start_matches("http://")).unwrap_or("");
-                        ui.label(mono(if s.pid.is_empty() { "正在启动，或在执行命令".to_string() } else { format!("pid {}   {}", s.pid, w) }, 12.0).color(DIM));
+                        ui.label(mono(if s.pid.is_empty() { "正在启动，或在执行命令".to_string() } else { format!("pid {}", s.pid) }, 12.0).color(DIM));
                         if let Some(at) = &s.at {
                             ui.add(egui::Label::new(RichText::new(format!("正在看  {at}")).size(13.0).color(MUTED)).truncate());
                         }
@@ -521,11 +517,6 @@ impl App {
                                 evidence = Some((s.name.clone(), !on));
                             }
                         }
-                        if let Some(w) = &s.watch {
-                            if kit::btn_primary(ui, "观察页").on_hover_text("在浏览器里实时看这个会话在做什么").clicked() {
-                                watch = Some(w.clone());
-                            }
-                        }
                     });
                 });
             });
@@ -536,9 +527,6 @@ impl App {
         if let Some((n, on)) = evidence {
             let mode = if on { "on" } else { "off" };
             self.spawn(vec!["evidence".into(), mode.into(), "--session".into(), n.clone()], vec![], &format!("{n} 证据记录 {mode}"));
-        }
-        if let Some(w) = watch {
-            run::open_url(&w);
         }
 
         // the sessions on the other computers

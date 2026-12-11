@@ -240,7 +240,7 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
 
     // ---------- actions ----------
 
-    /// Border box of element `id` in viewport CSS px (x, y, w, h), for the watch page.
+    /// Border box of element `id` in viewport CSS px (x, y, w, h).
     pub async fn element_box(&self, id: u32) -> Option<[f64; 4]> {
         let bid = self.backend(id).ok()?;
         let _ = self.cdp().send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": bid}), self.s()).await;

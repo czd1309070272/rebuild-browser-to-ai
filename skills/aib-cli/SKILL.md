@@ -125,7 +125,6 @@ aib visual-diff home [--save]        需要 AIB_VISION=1
 - 记不清某条命令的选项：`aib <命令> --help`（如 `aib emulate --help`）只打印这条命令的用法，`aib help` 列全部。
 - `emulate` 恢复原状：`aib emulate --reset`。
 - `network <n>` 会打印整条响应体，可能很长，接 `| head -40`；敏感请求头（Authorization、Cookie 等）显示为 `<hidden>`。
-- 每条回复末尾会有一行 `[the user can watch this browser live at ...]`，是观察页地址，不用管。
 - 没带 `AIB_PROFILE=temp` 也行：别的 aib 占着保存的配置目录时，命令行会自动用临时目录。
 - 每次操作的回复末尾有 `[dev]` 段：新的控制台错误、失败的请求。看到就处理，不用另调 `console`。
 - 没开开发模式时用这些命令会报 `development mode is off`，照提示 `aib stop` 后加 `AIB_DEV=1` 重来。

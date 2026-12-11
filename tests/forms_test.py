@@ -3,7 +3,7 @@
 import json, os, re, subprocess, sys, tempfile, time
 exe, base = sys.argv[1], sys.argv[2]
 p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
-                     env=dict(os.environ, AIB_PROFILE="temp", AIB_DASHBOARD_PORT="off"))
+                     env=dict(os.environ, AIB_PROFILE="temp"))
 n = 0
 def rpc(method, params=None):
     global n; n += 1
