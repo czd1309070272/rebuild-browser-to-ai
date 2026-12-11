@@ -1,0 +1,24 @@
+<!doctype html>
+<title>Extract test</title>
+<h1>Two tables, the messy way real pages build them</h1>
+
+<table id="normal">
+  <thead><tr><th>Name</th><th>Score</th><th>Note</th></tr></thead>
+  <tbody>
+    <tr><td>Alice</td><td>91</td><td>top</td></tr>
+    <tr></tr>
+    <tr><td>Bob</td><td>77</td><td></td></tr>
+    <tr><td colspan="2">Carol (disqualified)</td><td>dq</td></tr>
+  </tbody>
+</table>
+
+<table id="rowspan">
+  <tr><th>Rank</th><th>Who</th><th>Points</th></tr>
+  <tr><td rowspan="2">1</td><td>Dee</td><td>10</td></tr>
+  <tr><td>Erin</td><td>10</td></tr>
+  <tr><td>3</td><td>Fay</td><td>5</td></tr>
+</table>
+
+<div id="not-a-table">
+  <div class="row">Ginny | 42</div>
+</div>

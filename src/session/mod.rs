@@ -12,6 +12,7 @@ mod audit;
 mod check;
 mod emulate;
 mod evaluate;
+mod extract;
 mod input;
 mod js;
 mod launch;

@@ -546,6 +546,9 @@ impl<'a> Ctx<'a> {
                 // a nested table resets row mode for its own rows
                 let saved = std::mem::replace(&mut self.in_row, 0);
                 self.flush();
+                let id = self.add_element(i, "table", "");
+                self.put(&format!("[{id} table: read its rows and columns with extract]"));
+                self.flush();
                 self.walk_children(i);
                 self.flush();
                 self.in_row = saved;

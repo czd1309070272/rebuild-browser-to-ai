@@ -627,6 +627,34 @@ sign-ins and cookies from it are not kept",
 Sign-ins on {host} are gone; reload or open the site to continue."
             ));
         }
+        "extract" => {
+            let page = s.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
+            let head = format!("# {}\n{}", page.title, page.url);
+            let id = uint("id")?;
+            let pageno = args["page"].as_u64().unwrap_or(1).max(1) as usize;
+            let (header, rows) = s.extract_table(id).await?;
+            let width = header.as_ref().map(Vec::len);
+            let summary = format!(
+                "table {id}: {} data row(s){}",
+                rows.len(),
+                header.as_ref().map(|h| format!(", header: {}", h.join(" | "))).unwrap_or_default()
+            );
+            let full_head = format!("{head}\n{summary}");
+            if rows.is_empty() {
+                return Ok(full_head);
+            }
+            let lines: Vec<String> = rows
+                .iter()
+                .map(|r| {
+                    let line = r.join(" | ");
+                    match width {
+                        Some(w) if r.len() < w => format!("{line}  [only {} of {w} columns]", r.len()),
+                        _ => line,
+                    }
+                })
+                .collect();
+            return Ok(render(&full_head, &lines, pageno, budget));
+        }
         "click" => {
             let id = uint("id").map_err(|_| anyhow!("missing integer `id` (or a `target`)"))?;
             // look at what is under the pointer before clicking, say so afterwards: dev mode tells

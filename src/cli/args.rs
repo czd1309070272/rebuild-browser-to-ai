@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 pub const COMMANDS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
+    "open", "read", "find", "outline", "expand", "extract", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "serve", "remote", "daemon", "help",
 ];
@@ -18,7 +18,7 @@ pub const DEV_TOOLS: &[&str] = &[
 
 /// What a command line may ask the daemon for.
 pub const TOOLS: &[&str] = &[
-    "open", "read", "find", "outline", "expand", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
+    "open", "read", "find", "outline", "expand", "extract", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual_diff", "export_test", "inspect", "evidence",
 ];
@@ -43,6 +43,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib find <text>                 only the lines of the page that contain it
   aib outline                     the page's headings, numbered
   aib expand <region>             show a collapsed region
+  aib extract <id> [--page N]     a table's rows and columns, not plain text (id from read/open/find)
   aib click <id>
   aib type <id> <text> [--submit] replace a field's value (`-` as text reads stdin)
   aib select <id> <option>
@@ -273,7 +274,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
     static FILL: &[Opt] = &[o("fields", "", Str)]; // a JSON list, read by hand
     match cmd {
         "read" => (READ, false),
-        "expand" => (EXPAND, false),
+        "expand" | "extract" => (EXPAND, false),
         "click-at" => (CLICK_AT, false),
         "press" | "scroll" => (CLICK_AT, false), // --id N
         "type" => (TYPE, true),
@@ -454,6 +455,10 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
         "expand" => {
             args["region"] = json!(number(p, 0, "region", "aib expand <region>")?);
             "expand"
+        }
+        "extract" => {
+            args["id"] = json!(number(p, 0, "id", "aib extract <id> [--page N]")?);
+            "extract"
         }
         "click" => {
             if let (Some(id), _) = lead(p, "aib click <id>  (or an element by --testid / --css / --text / --role)")? {
@@ -754,7 +759,7 @@ mod tests {
     #[test]
     fn every_command_builds_into_an_allowed_tool() {
         // a typo in either list would only show at run time
-        for (cmd, a) in [("open", vec!["u"]), ("read", vec![]), ("find", vec!["x"]), ("outline", vec![]), ("expand", vec!["1"]), ("click", vec!["1"]),
+        for (cmd, a) in [("open", vec!["u"]), ("read", vec![]), ("find", vec!["x"]), ("outline", vec![]), ("expand", vec!["1"]), ("extract", vec!["1"]), ("click", vec!["1"]),
             ("click-at", vec!["1", "2"]), ("type", vec!["1", "t"]), ("select", vec!["1", "o"]), ("fill", vec!["1=a"]), ("upload", vec!["1", "f"]),
             ("scroll", vec![]), ("tab", vec!["list"]), ("handoff", vec![]), ("resume", vec![]), ("screenshot", vec![]),
             ("console", vec![]), ("network", vec![]), ("check", vec![]), ("wait-for", vec!["--network-idle"]), ("steps", vec!["[]"]),

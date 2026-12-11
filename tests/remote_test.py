@@ -76,7 +76,8 @@ try:
 
     code, out = aib("--remote", "pc2", "open", f"{base}/forms.html", "--session", "rt")
     check("open on the other computer", code == 0 and "Form test" in out, out)
-    code, out = aib("--remote", "pc2", "type", "1", "hello remote", "--session", "rt")
+    # id 1 is the layout table (tables are now tagged for `extract`); id 2 is the first field
+    code, out = aib("--remote", "pc2", "type", "2", "hello remote", "--session", "rt")
     check("type on the other computer", 'value="hello remote"' in out, out)
     code, out = aib("--remote", "pc2", "status")
     check("remote status lists its sessions", "rt: running" in out, out)
