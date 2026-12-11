@@ -166,12 +166,17 @@ aib serve --show         # 只看令牌和连接命令，不启动
 **控制它的电脑**：
 
 ```
+aib remote discover                              # 列出同一局域网内通告服务的 AIB 设备
 aib remote add pc2 192.168.1.20:7799 <令牌>     # 服务端启动时会打印这一行
 aib --remote pc2 open https://example.com        # 之后和本机一样用，浏览器在 pc2 上
 aib --remote pc2 status | aib --remote pc2 stop --all
 aib mcp --remote pc2                              # MCP 也一样：Claude 控制的是 pc2 的浏览器
 aib remote list | remove pc2 | ping pc2
 ```
+
+发现通过 mDNS 工作。IPv4 局域网监听启动成功后会通告服务；仅监听回环时不通告。每次查询约 3 秒，按服务端 AIB 数据目录保存的设备 ID 合并多网卡和重复通告，同名设备分别列出。发现只列出地址，配对仍使用服务端提供的令牌。
+
+Windows 被控端已有受信任的 SSH 连接时，启动器支持「一键配对」。在控制端 AIB 数据目录的 `trusted-ssh.json` 中，以设备 ID 为键配置 SSH 的 `config`（绝对路径）与 `alias`。连接需支持密钥登录并已验证主机密钥。扫描只列出设备；点击配对后通过 SSH 核对 ID、读取凭据与服务地址。后续浏览器控制仍走原有的 AIB 连接。
 
 说明：
 - 服务端只是一道带令牌的门：它把请求交给那台电脑自己的会话（没有就启动一个），别的什么都碰不到。开发模式、截图模式取决于服务端启动时的环境变量（`AIB_DEV`、`AIB_VISION`）；写文件的命令（`media --save-to`、`export-test`）写在**那台电脑**上。

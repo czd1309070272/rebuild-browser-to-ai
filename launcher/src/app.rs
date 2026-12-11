@@ -42,7 +42,16 @@ struct RInfo {
     sessions: Vec<String>,
 }
 
+#[derive(serde::Deserialize)]
+struct Discovered {
+    id: String,
+    name: String,
+    addresses: Vec<std::net::SocketAddr>,
+}
+
 enum Msg {
+    Paired,
+    Scan(Result<Vec<Discovered>, String>),
     Sessions(Vec<Sess>),
     Note(String),
     Remote(String, RInfo),
@@ -64,6 +73,10 @@ pub struct App {
     remotes: Vec<files::RemoteRow>,
     rinfo: HashMap<String, RInfo>,
     last_remote: Option<Instant>,
+    trusted_ids: std::collections::HashSet<String>,
+    scanning: bool,
+    scan: Option<Result<Vec<Discovered>, String>>,
+    selected: Option<String>,
     r_name: String,
     r_addr: String,
     r_token: String,
@@ -106,6 +119,10 @@ impl App {
             remotes: Vec::new(),
             rinfo: HashMap::new(),
             last_remote: None,
+            trusted_ids: files::trusted_pairing_ids(),
+            scanning: false,
+            scan: None,
+            selected: None,
             r_name: String::new(),
             r_addr: String::new(),
             r_token: String::new(),
@@ -183,6 +200,9 @@ impl App {
             let a: Vec<&str> = args.iter().map(String::as_str).collect();
             let (ok, out) = run::aib(&exe, &a, &env);
             let first = out.lines().next().unwrap_or("").chars().take(160).collect::<String>();
+            if ok && (a.starts_with(&["remote", "pair"]) || a.starts_with(&["remote", "pair-trusted"])) {
+                let _ = tx.send(Msg::Paired);
+            }
             let _ = tx.send(Msg::Note(if ok { format!("{what}：完成") } else { format!("{what}：失败 {first}") }));
             let _ = tx.send(Msg::Sessions(read_sessions(&exe)));
             ctx.request_repaint();
@@ -217,6 +237,17 @@ impl App {
                 Msg::Remote(name, info) => {
                     self.rbusy.remove(&name);
                     self.rinfo.insert(name, info);
+                }
+                Msg::Paired => {
+                    self.selected = None;
+                    self.r_addr.clear();
+                    self.r_name.clear();
+                    self.last_remote = None;
+                }
+                Msg::Scan(result) => {
+                    self.trusted_ids = files::trusted_pairing_ids();
+                    self.scanning = false;
+                    self.scan = Some(result);
                 }
                 Msg::Server(up) => self.server_up = up,
                 Msg::Note(n) => {
@@ -796,7 +827,7 @@ impl App {
         kit::caption(ui, "我能控制的电脑");
         if self.remotes.is_empty() {
             kit::card(ui, |ui| {
-                ui.label(RichText::new("还没有。在要被控制的电脑上运行 aib serve，把它打印的地址和令牌填在下面。").color(MUTED));
+                ui.label(RichText::new("点击下方扫描按钮，选择要配对的电脑。").color(MUTED));
             });
         }
         let rows: Vec<(String, String, u16)> = self.remotes.iter().map(|r| (r.name.clone(), r.host.clone(), r.port)).collect();
@@ -836,25 +867,91 @@ impl App {
             self.spawn(vec!["remote".into(), "remove".into(), n.clone()], vec![], &format!("删除 {n}"));
             self.last_remote = None;
         }
+        let mut trusted_pair = None;
+        kit::card(ui, |ui| {
+            ui.add_enabled_ui(!self.scanning, |ui| {
+                if kit::btn_primary(ui, if self.scanning { "正在扫描…" } else { "扫描局域网电脑" }).clicked() {
+                    if let Some(exe) = self.exe() {
+                        self.scanning = true;
+                        self.scan = None;
+                        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+                        std::thread::spawn(move || {
+                            let (ok, out) = run::aib(&exe, &["remote", "discover", "--json"], &[]);
+                            let result = if ok {
+                                serde_json::from_str(&out).map_err(|_| "无法读取扫描结果，请检查 AIB CLI 版本".to_string())
+                            } else { Err(out) };
+                            let _ = tx.send(Msg::Scan(result));
+                            ctx.request_repaint();
+                        });
+                    } else { self.say("找不到 aib.exe"); }
+                }
+            });
+            match &self.scan {
+                Some(Err(e)) => { ui.colored_label(BAD, e); }
+                Some(Ok(rows)) if rows.is_empty() => { ui.label("未发现电脑。请确认对方已启动 AIB 服务。"); }
+                Some(Ok(rows)) => for device in rows {
+                    if self.remotes.iter().any(|r| r.device_id.as_ref() == Some(&device.id)
+                        || device.addresses.iter().any(|a| a.to_string() == format!("{}:{}", r.host, r.port))) {
+                        continue;
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(&device.name);
+                        if self.trusted_ids.contains(&device.id) {
+                            if let Some(addr) = device.addresses.first() { ui.label(mono(addr.to_string(), 12.0)); }
+                            ui.add_enabled_ui(self.working == 0, |ui| {
+                                if kit::btn_primary(ui, "一键配对").clicked() {
+                                    let mut name: String = device.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(28).collect();
+                                    if name.is_empty() || self.remotes.iter().any(|r| r.name == name) { name = format!("pc-{}", device.id.chars().take(8).collect::<String>()); }
+                                    trusted_pair = Some((name, device.id.clone()));
+                                }
+                            });
+                        } else {
+                            for addr in &device.addresses {
+                                if kit::btn_ghost(ui, &format!("配对 {addr}")).clicked() {
+                                    let alias: String = device.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(28).collect();
+                                    self.r_name = if alias.is_empty() || self.remotes.iter().any(|r| r.name == alias) {
+                                        format!("pc-{}", device.id.chars().take(8).collect::<String>())
+                                    } else { alias };
+                                    self.r_addr = addr.to_string();
+                                    self.r_token.clear();
+                                    self.selected = Some(device.id.clone());
+                                }
+                            }
+                        }
+                    });
+                },
+                None => {}
+            }
+        });
+        if let Some((name, id)) = trusted_pair {
+            self.spawn(vec!["remote".into(), "pair-trusted".into(), name.clone(), id], vec![], &format!("配对 {name}"));
+        }
         // add one
         let mut add = false;
         kit::card(ui, |ui| {
-            ui.label(bold("添加一台电脑", 15.5));
+            ui.horizontal(|ui| {
+                ui.label(bold(if self.selected.is_some() { "输入远端令牌完成配对" } else { "手动添加电脑" }, 15.5));
+                if self.selected.is_some() && kit::btn_ghost(ui, "取消选择").clicked() {
+                    self.selected = None;
+                    self.r_token.clear();
+                }
+            });
             ui.horizontal(|ui| {
                 ui.add(egui::TextEdit::singleline(&mut self.r_name).hint_text("名称").desired_width(110.0).margin(Margin::symmetric(8, 6)));
-                ui.add(egui::TextEdit::singleline(&mut self.r_addr).hint_text("192.168.1.20:7799").desired_width(190.0).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
-                ui.add(egui::TextEdit::singleline(&mut self.r_token).hint_text("令牌").desired_width((ui.available_width() - 90.0).max(120.0)).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
-                let ready = !self.r_name.trim().is_empty() && !self.r_addr.trim().is_empty() && !self.r_token.trim().is_empty();
+                ui.add_enabled(self.selected.is_none(), egui::TextEdit::singleline(&mut self.r_addr).hint_text("192.168.1.20:7799").desired_width(190.0).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
+                ui.add(egui::TextEdit::singleline(&mut self.r_token).password(true).hint_text("令牌").desired_width((ui.available_width() - 90.0).max(120.0)).margin(Margin::symmetric(8, 6)).font(egui::TextStyle::Monospace));
+                let ready = self.working == 0 && !self.r_name.trim().is_empty() && !self.r_addr.trim().is_empty() && !self.r_token.trim().is_empty();
                 ui.add_enabled_ui(ready, |ui| {
-                    if kit::btn_primary(ui, "添加").clicked() {
+                    if kit::btn_primary(ui, if self.selected.is_some() { "确认配对" } else { "添加" }).clicked() {
                         add = true;
                     }
                 });
             });
         });
         if add {
-            let args = vec!["remote".into(), "add".into(), self.r_name.trim().to_string(), self.r_addr.trim().to_string(), self.r_token.trim().to_string()];
-            self.spawn(args, vec![], &format!("添加 {}", self.r_name.trim()));
+            let mut args = vec!["remote".into(), "pair".into(), self.r_name.trim().to_string(), self.r_addr.trim().to_string(), self.r_token.trim().to_string()];
+            if let Some(id) = &self.selected { args.push(id.clone()); }
+            self.spawn(args, vec![], &format!("配对 {}", self.r_name.trim()));
             self.r_token.clear();
             self.last_remote = None;
         }

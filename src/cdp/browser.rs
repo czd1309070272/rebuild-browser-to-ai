@@ -277,12 +277,52 @@ struct LaunchArgs {
     windowed: Vec<String>,
 }
 
+impl LaunchArgs {
+    fn values(&self) -> impl Iterator<Item = &String> {
+        self.common.iter()
+            .chain([&self.visible_features, &self.automated_view_features, &self.without_images])
+            .chain(&self.headless)
+            .chain(&self.embedded_frames)
+            .chain(&self.windowed)
+    }
+
+    fn load() -> Result<Self> {
+        let defaults: Self = serde_json::from_str(include_str!("../../config/chrome-launch.json"))?;
+        let exe = std::env::current_exe()?;
+        let dir = exe.parent().context("locate AIB executable directory")?;
+        let mut root = dir;
+        if matches!(dir.file_name().and_then(|s| s.to_str()), Some("release" | "debug")) {
+            if let Some(target) = dir.parent().filter(|p| p.ends_with("target")) {
+                if let Some(repo) = target.parent().filter(|p| p.join("Cargo.toml").is_file()) {
+                    root = repo;
+                }
+            }
+        }
+        let path = root.join("config").join("chrome-launch.json");
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(defaults),
+            Err(e) => return Err(e).with_context(|| format!("read {}", path.display())),
+        };
+        let config: Self = serde_json::from_slice(&data)
+            .with_context(|| format!("parse {}", path.display()))?;
+        for value in config.values() {
+            if !defaults.values().any(|known| known == value) {
+                bail!("unsupported Chrome argument {value:?} in {}", path.display());
+            }
+        }
+        if !config.common.iter().any(|v| v == "--remote-debugging-port=0") {
+            bail!("{} requires --remote-debugging-port=0 in common", path.display());
+        }
+        Ok(config)
+    }
+}
+
 impl Browser {
     /// `profile`: reuse the one from a previous browser (hand-off); `None` acquires the default
     /// persistent profile.
     pub async fn launch(mode: Mode, profile: Option<Profile>) -> Result<Self> {
-        let args: LaunchArgs = serde_json::from_str(include_str!("../../config/chrome-launch.json"))
-            .context("parse bundled Chrome launch configuration")?;
+        let args = LaunchArgs::load()?;
         let exe = find_chrome()?;
         let profile = profile.unwrap_or_else(Profile::acquire);
         std::fs::create_dir_all(&profile.path)?;

@@ -9,6 +9,7 @@
 //! or a private network such as Tailscale (point `aib remote add` at the tunnel's address).
 
 use super::*;
+mod discovery;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 pub const DEFAULT_PORT: u16 = 7799;
@@ -22,6 +23,7 @@ pub struct Remote {
     pub host: String,
     pub port: u16,
     pub token: String,
+    pub device_id: Option<String>,
 }
 
 fn registry_file() -> PathBuf {
@@ -35,7 +37,7 @@ fn load_all() -> Vec<Remote> {
         .into_iter()
         .flatten()
         .filter_map(|(name, r)| {
-            Some(Remote { name: name.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() })
+            Some(Remote { device_id: r["device_id"].as_str().map(str::to_owned), name: name.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -45,7 +47,7 @@ fn load_all() -> Vec<Remote> {
 fn save_all(all: &[Remote]) -> Result<()> {
     let mut m = serde_json::Map::new();
     for r in all {
-        m.insert(r.name.clone(), json!({"host": r.host, "port": r.port, "token": r.token}));
+        m.insert(r.name.clone(), json!({"host": r.host, "port": r.port, "token": r.token, "device_id": r.device_id}));
     }
     let f = registry_file();
     std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
@@ -78,10 +80,74 @@ pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> 
 
 // ---- `aib remote ...` ----
 
+async fn save_pair(r: Remote) -> Result<()> {
+    let reply = call(&r, "default", json!({"op": "hello"}), Duration::from_secs(10)).await?;
+    if reply["ok"] != true {
+        bail!("配对失败，请检查令牌");
+    }
+    let mut all = load_all();
+    if all.iter().any(|saved| saved.name == r.name || (saved.host == r.host && saved.port == r.port)
+        || (r.device_id.is_some() && saved.device_id == r.device_id)) {
+        bail!("名称或设备已存在，请检查配对列表");
+    }
+    let name = r.name.clone();
+    all.push(r);
+    save_all(&all)?;
+    println!("{name}: paired");
+    Ok(())
+}
+
+async fn pair_trusted(name: &str, id: &str) -> Result<()> {
+    use base64::Engine;
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct SshPeer { config: PathBuf, alias: String }
+    #[derive(Deserialize)]
+    struct Credential { id: String, token: String, ip: IpAddr, port: u16 }
+    if !valid_name(name) || id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        bail!("无效的名称或设备 ID");
+    }
+    let bytes = std::fs::read(crate::home::root().join("trusted-ssh.json"))?;
+    let peers: std::collections::HashMap<String, SshPeer> = serde_json::from_slice(&bytes)?;
+    // discovered ids are always lowercase; match regardless of how the file was typed
+    let peer = peers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(id))
+        .map(|(_, v)| v)
+        .ok_or_else(|| anyhow!("这台设备还没有授权的 SSH 连接"))?;
+    if !valid_name(&peer.alias) || peer.alias.starts_with('-') || !peer.config.is_absolute() {
+        bail!("无效的本机 SSH 配置");
+    }
+    // The authenticated Windows SSH server supplies both identity and endpoint.
+    // No address or command from a discovery packet is used to obtain credentials.
+    let script = r#"$ErrorActionPreference='Stop'
+$root=if($env:AIB_HOME){$env:AIB_HOME}else{Join-Path $env:USERPROFILE '.aib'}
+$c=Get-Content -Raw -LiteralPath (Join-Path $root 'server.json') | ConvertFrom-Json
+@{id=(Get-Content -Raw -LiteralPath (Join-Path $root 'discovery-id')).Trim(); token=$c.token; ip=($env:SSH_CONNECTION -split ' ')[2]; port=[int](($c.listen -split ':')[-1])} | ConvertTo-Json -Compress"#;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(script.encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    let mut cmd = tokio::process::Command::new("ssh");
+    cmd.kill_on_drop(true).stdin(std::process::Stdio::null())
+        .args(["-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6", "-o", "ClearAllForwardings=yes", "-F"])
+        .arg(&peer.config).arg(&peer.alias).args(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand"]).arg(encoded);
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let out = tokio::time::timeout(Duration::from_secs(15), cmd.output()).await
+        .map_err(|_| anyhow!("SSH 配对超时"))??;
+    if !out.status.success() { bail!("SSH 身份验证或远端 AIB 配置读取失败"); }
+    let c: Credential = serde_json::from_slice(&out.stdout).map_err(|_| anyhow!("远端配对信息无效"))?;
+    if c.id != id || c.token.is_empty() || c.port == 0 { bail!("远端设备身份或服务配置不匹配"); }
+    save_pair(Remote {name: name.into(), host: c.ip.to_string(), port: c.port, token: c.token, device_id: Some(id.into())}).await
+}
+
 pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
     let sub = p.pos.first().map(String::as_str).unwrap_or("list");
     match sub {
-        "add" => {
+        "pair-trusted" => {
+            let [_, name, id] = p.pos.as_slice() else { bail!("usage: aib remote pair-trusted <name> <device-id>"); };
+            pair_trusted(name, id).await?;
+        }
+        "discover" => discovery::browse(p.on.contains("json")).await?,
+        "add" | "pair" => {
             let (Some(name), Some(addr), Some(token)) = (p.pos.get(1), p.pos.get(2), p.pos.get(3)) else {
                 bail!("usage: aib remote add <name> <host[:port]> <token>   (the server prints this line when it starts)");
             };
@@ -92,9 +158,12 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
                 Some((h, port)) if !h.is_empty() && !h.ends_with(':') => (h.to_string(), port.parse::<u16>().map_err(|_| anyhow!("{port:?} is not a port"))?),
                 _ => (addr.clone(), DEFAULT_PORT),
             };
+            let r = Remote { name: name.clone(), host, port, token: token.clone(), device_id: p.pos.get(4).filter(|_| sub == "pair").cloned() };
+            if sub == "pair" {
+                return save_pair(r).await;
+            }
             let mut all = load_all();
             all.retain(|r| &r.name != name);
-            let r = Remote { name: name.clone(), host, port, token: token.clone() };
             all.push(r.clone());
             save_all(&all)?;
             // does it answer, and is the token right?
@@ -128,7 +197,7 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
             let v = call(&r, "default", json!({"op": "hello"}), Duration::from_secs(10)).await?;
             println!("{name}: {} ({} ms)", v["text"].as_str().unwrap_or(""), t.elapsed().as_millis());
         }
-        other => bail!("aib remote: {other:?} is not add, remove, list or ping"),
+        other => bail!("aib remote: {other:?} is not discover, add, remove, list or ping"),
     }
     Ok(())
 }
@@ -288,6 +357,13 @@ pub async fn serve_cmd(p: &args::Parsed) -> Result<()> {
         return start_in_background(&c);
     }
     let listener = TcpListener::bind(&c.listen).await.map_err(|e| anyhow!("cannot listen on {}: {e} (is another aib serve running, or the port in use?)", c.listen))?;
+    let bound = listener.local_addr()?;
+    let _advertisement = if bound.is_ipv4() && !bound.ip().is_loopback() {
+        match discovery::announce(bound) {
+            Ok(service) => Some(service),
+            Err(e) => { eprintln!("LAN discovery unavailable: {e}"); None }
+        }
+    } else { None };
     banner(&c);
     println!("\nWaiting for connections. Close this window or press Ctrl+C to stop.");
     let (token, allow) = (std::sync::Arc::new(c.token), std::sync::Arc::new(allow));

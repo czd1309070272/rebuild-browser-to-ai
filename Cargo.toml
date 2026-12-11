@@ -7,6 +7,7 @@ edition = "2024"
 anyhow = "1.0.105"
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+mdns-sd = "0.22"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "fs", "io-std", "io-util", "net"] }

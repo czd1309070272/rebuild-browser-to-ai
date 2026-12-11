@@ -61,7 +61,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib status | aib stop [--all]   running sessions; close a session's browser
   aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--start|--install|--uninstall|--show|--regen-token]
                                   on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
-  aib remote add <name> <host[:port]> <token> | list | remove <name> | ping <name>   the computers this one may control
+  aib remote add <name> <host[:port]> <token> | discover [--json] | pair <name> <host:port> <token> [device-id] | list | remove <name> | ping <name>   the computers this one may control
   --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
 
 Development mode (the session must be started with AIB_DEV=1; for testing your own web app):
@@ -181,6 +181,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
     static CLICK_AT: &[Opt] = &[o("id", "id", Int)];
     static TYPE: &[Opt] = &[o("submit", "submit", On)];
     static SCREENSHOT: &[Opt] = &[o("grid", "grid", On), o("no-marks", "marks", Off)];
+    static REMOTE: &[Opt] = &[o("json", "json", On)];
     static STOP: &[Opt] = &[o("all", "all", On)];
     static CONSOLE: &[Opt] = &[o("level", "level", Str), o("contains", "contains", Str), o("new", "new", On), o("limit", "limit", Int)];
     static NETWORK: &[Opt] = &[
@@ -278,6 +279,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "type" => (TYPE, true),
         "click" | "select" | "upload" | "inspect" => (NONE, true),
         "screenshot" => (SCREENSHOT, false),
+        "remote" => (REMOTE, false),
         "stop" => (STOP, false),
         "console" => (CONSOLE, false),
         "network" => (NETWORK, false),

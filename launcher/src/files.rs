@@ -195,6 +195,7 @@ pub fn log_label(p: &Path) -> String {
 // ---- other computers ----
 
 pub struct RemoteRow {
+    pub device_id: Option<String>,
     pub name: String,
     pub host: String,
     pub port: u16,
@@ -202,13 +203,22 @@ pub struct RemoteRow {
 }
 
 /// The computers this one may control (what `aib remote add` saved).
+pub fn trusted_pairing_ids() -> std::collections::HashSet<String> {
+    let data = std::fs::read(local_root().join("trusted-ssh.json")).unwrap_or_default();
+    serde_json::from_slice::<std::collections::HashMap<String, Value>>(&data)
+        .unwrap_or_default()
+        .into_keys()
+        .map(|k| k.to_ascii_lowercase()) // discovered ids are always lowercase; match regardless of how the file was typed
+        .collect()
+}
+
 pub fn remotes() -> Vec<RemoteRow> {
     let v: Value = std::fs::read_to_string(local_root().join("remotes.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(Value::Null);
     let mut out: Vec<RemoteRow> = v
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(n, r)| Some(RemoteRow { name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() }))
+        .filter_map(|(n, r)| Some(RemoteRow { device_id: r["device_id"].as_str().map(str::to_owned), name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() }))
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
