@@ -16,6 +16,7 @@ aib 把网页变成紧凑的文本，每个可操作的元素带编号 `[12 butt
 | `find` query | 只返回包含这段文字的行（含折叠区）。长页面先用它 |
 | `outline` | 标题列表，带编号；之后 `read section=N` |
 | `expand` region | 展开 `expand region N` 占位的折叠区（导航、侧栏、页脚） |
+| `extract` id [page] | 把一个 `[N table: ...]` 标记的 `<table>` 按行列读出来，而不是混在正文里；长表格自己翻页。列数比表头少的行会标注差几列（colspan/rowspan 不展开，不会悄悄错位） |
 | `click` id | 点击 |
 | `type` id text [submit] | 替换输入框的值，`submit` 会按回车 |
 | `select` id value | 原生下拉框选项；多选用 `|` 分隔。自绘下拉用 `fill` |

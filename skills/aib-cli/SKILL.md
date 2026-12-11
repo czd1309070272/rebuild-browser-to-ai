@@ -15,6 +15,7 @@ aib read [--page N] [--section N]
 aib find <文字>                  只打印包含它的行（含折叠区）。长页面先用它
 aib outline                      标题列表；之后 aib read --section N
 aib expand <region>              展开 "expand region N" 占位的折叠区
+aib extract <id> [--page N]      把 [N table: ...] 标记的表格按行列读出来（长表格自己翻页，colspan/rowspan 不展开，列数不够的行会标注，不悄悄错位）
 aib click <id>
 aib type <id> <文字> [--submit]  替换输入框的值；文字写 - 则读标准输入（长文本、含引号的文本）
 aib select <id> <选项>           原生下拉框；多选用 | 分隔
