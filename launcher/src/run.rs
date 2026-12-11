@@ -89,6 +89,19 @@ pub fn open_file(p: &Path) {
     }
 }
 
+/// Open a page in the default browser. `egui::Context::open_url` only does anything on the web
+/// build (it tells the *hosting* browser tab to navigate); on the native build this app runs as,
+/// it is silently ignored, so the "观察页" button must go through the system opener instead.
+pub fn open_url(url: &str) {
+    if cfg!(windows) {
+        let _ = quiet(Command::new("cmd").args(["/c", "start", ""]).arg(url)).spawn();
+    } else if cfg!(target_os = "macos") {
+        let _ = Command::new("open").arg(url).spawn();
+    } else {
+        let _ = Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 /// Start `aib args` and leave it running (the server), without a console window.
 pub fn start_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
     let mut c = Command::new(exe);

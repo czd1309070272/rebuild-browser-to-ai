@@ -538,7 +538,7 @@ impl App {
             self.spawn(vec!["evidence".into(), mode.into(), "--session".into(), n.clone()], vec![], &format!("{n} 证据记录 {mode}"));
         }
         if let Some(w) = watch {
-            self.ctx.open_url(egui::OpenUrl::new_tab(w));
+            run::open_url(&w);
         }
 
         // the sessions on the other computers
