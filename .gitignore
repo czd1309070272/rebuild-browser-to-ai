@@ -20,6 +20,8 @@
 !/tests/mcp_session_test.py
 !/tests/extract_test.py
 !/tests/extract.html
+!/tests/ads_test.py
+!/tests/ads.html
 !/tests/tabs.html
 !/tests/tab_child.html
 !/tests/actiondiff.html

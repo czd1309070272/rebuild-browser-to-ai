@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 SUITES = [
     "cli_test", "cli_dev_test", "actiondiff_test", "forms_test", "fold_test",
-    "gaps_test", "generic_test", "scroll_rows_test", "recover_test", "tabs_test", "remote_test", "mcp_session_test", "extract_test",
+    "gaps_test", "generic_test", "scroll_rows_test", "recover_test", "tabs_test", "remote_test", "mcp_session_test", "extract_test", "ads_test",
 ]
 
 

@@ -327,11 +327,11 @@ impl<'a> Ctx<'a> {
         let text = join_text(&self.lines);
         let challenge = self.detect_challenge(&title, &url, &text);
         // post-passes: pure functions of the lines and the tree
-        let rows = tabulate(std::mem::take(&mut self.lines), &self.t);
+        let rows = tabulate(std::mem::take(&mut self.lines), &self.t, &self.ad_roots);
         let folded = fold_lists(rows.lines, &self.t, &rows.extra, self.regions.len() as u32 + 1);
         self.regions.extend(folded.regions);
         self.hidden_in.extend(folded.hidden_in);
-        let view = tabulate(std::mem::take(&mut self.view), &self.t).lines;
+        let view = tabulate(std::mem::take(&mut self.view), &self.t, &self.ad_roots).lines;
         let text = join_text(&folded.lines);
         Reformed {
             title,

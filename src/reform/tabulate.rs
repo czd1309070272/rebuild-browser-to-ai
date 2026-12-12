@@ -48,15 +48,87 @@ pub(super) struct Rows {
     pub extra: HashMap<usize, Vec<usize>>,
 }
 
-pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
-    let mut extra: HashMap<usize, Vec<usize>> = HashMap::new();
-    if lines.len() < ROW_MIN * 2 {
-        return Rows { lines, extra };
+/// Is `node` (or one of its ancestors) an ad root? An ad card can share its signature with the real
+/// cards next to it (same tag, same class: that is the whole problem with ads), so this cannot be
+/// answered from the signature alone - it has to climb from the line's own node.
+fn under_ad_root(t: &Tree, node: usize, ad_roots: &std::collections::HashSet<usize>) -> bool {
+    let mut a = node as i64;
+    for _ in 0..16 {
+        if a < 0 {
+            return false;
+        }
+        if ad_roots.contains(&(a as usize)) {
+            return true;
+        }
+        a = t.n.parent_index[a as usize];
     }
-    let (sigs, count) = t.sig_counts();
-    let is_member = |i: usize| {
-        t.n.node_type[i] == 1 && count.get(&(t.n.parent_index[i], sigs[i])).copied().unwrap_or(0) >= ROW_MIN
-    };
+    false
+}
+
+/// `lines`, with every line that sits under an ad root pulled out, so neither of the two ad problems
+/// reaches the grouping logic below: an ad row would read as one more real item with nothing to
+/// tell the two apart, and - easy to miss - an ad sitting *between* two real cards would otherwise
+/// break the run of consecutive same-shaped lines grouping depends on, so a list with an ad in the
+/// middle would lose its grouping entirely rather than just that one card. Each pulled line is put
+/// back afterwards, next to whichever output line the card before it (if any) became.
+pub(super) fn tabulate(lines: Vec<Line>, t: &Tree, ad_roots: &std::collections::HashSet<usize>) -> Rows {
+    if ad_roots.is_empty() {
+        return tabulate_inner_mapped(lines, t, ad_roots).0;
+    }
+    let mut kept: Vec<Line> = Vec::with_capacity(lines.len());
+    let mut pulled: Vec<(usize, Line)> = Vec::new(); // (kept.len() at the time, the line)
+    for l in lines {
+        if under_ad_root(t, l.node, ad_roots) {
+            pulled.push((kept.len(), l));
+        } else {
+            kept.push(l);
+        }
+    }
+    if pulled.is_empty() {
+        return tabulate_inner_mapped(kept, t, ad_roots).0;
+    }
+    let (rows, pos_of) = tabulate_inner_mapped(kept, t, ad_roots);
+    let mut out = rows.lines;
+    let mut extra = rows.extra;
+    // put each pulled line back right before the output line its next real neighbour became (or at
+    // the end, if it was the last thing on the page); several pulled lines at the same spot keep
+    // their original order relative to each other
+    for (kept_at, line) in pulled.into_iter().rev() {
+        let at = pos_of.get(kept_at).copied().unwrap_or(out.len());
+        out.insert(at.min(out.len()), line);
+    }
+    // a merged row's serial now sits at a different position than when `extra` was built, but
+    // `extra` is keyed by serial, not position, so it still points at the right row
+    let _ = &mut extra;
+    Rows { lines: out, extra }
+}
+
+/// `tabulate_inner_mapped`, plus for every input line the index, in the *output*, of the line it
+/// became or was folded into - needed only to put pulled (ad) lines back in the right place.
+///
+/// `ad_roots` is consulted once more here, for a narrower reason than keeping an ad card out of a
+/// row (its lines are already gone by this point): a signature's sibling count still includes an ad
+/// card that shares it, so without this, exactly two real cards plus one same-shaped ad would still
+/// clear ROW_MIN and group the two real ones - one card short of what ROW_MIN is meant to require.
+fn tabulate_inner_mapped(lines: Vec<Line>, t: &Tree, ad_roots: &std::collections::HashSet<usize>) -> (Rows, Vec<usize>) {
+    let mut extra: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut pos_of = vec![0usize; lines.len()];
+    if lines.len() < ROW_MIN * 2 {
+        let len = lines.len();
+        for (i, p) in pos_of.iter_mut().enumerate().take(len) {
+            *p = i;
+        }
+        return (Rows { lines, extra }, pos_of);
+    }
+    let (sigs, mut count) = t.sig_counts();
+    for &i in ad_roots {
+        if t.n.node_type.get(i) == Some(&1) {
+            if let Some(c) = count.get_mut(&(t.n.parent_index[i], sigs[i])) {
+                *c = c.saturating_sub(1);
+            }
+        }
+    }
+    let is_member = |i: usize| t.n.node_type[i] == 1 && count.get(&(t.n.parent_index[i], sigs[i])).copied().unwrap_or(0) >= ROW_MIN;
     // for each line: the group-member ancestors it sits under, innermost first
     let chains: Vec<Vec<usize>> = lines
         .iter()
@@ -97,8 +169,7 @@ pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
         .map(|c| {
             c.iter().rev().find_map(|&m| {
                 let (n_lines, chars) = stats[&m];
-                ((2..=ROW_MAX_LINES).contains(&n_lines) && chars <= ROW_MAX_CHARS)
-                    .then(|| (m, (t.n.parent_index[m], sigs[m])))
+                ((2..=ROW_MAX_LINES).contains(&n_lines) && chars <= ROW_MAX_CHARS).then(|| (m, (t.n.parent_index[m], sigs[m])))
             })
         })
         .collect();
@@ -118,6 +189,7 @@ pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
         }
         if starts.len() < ROW_MIN {
             // not a run of rows: keep the first line, retry from the next
+            pos_of[i] = out.len();
             out.push(lines[i].clone());
             i += 1;
             continue;
@@ -158,6 +230,10 @@ pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
         for (r, cells) in rows.iter().enumerate() {
             let (a, b) = (bounds[r], bounds[r + 1]);
             let first = &lines[a];
+            let out_at = out.len();
+            for p in &mut pos_of[a..b] {
+                *p = out_at;
+            }
             out.push(Line {
                 text: cells.join(CELL_SEP),
                 y: first.y,
@@ -173,5 +249,5 @@ pub(super) fn tabulate(lines: Vec<Line>, t: &Tree) -> Rows {
         }
         i = j;
     }
-    Rows { lines: out, extra }
+    (Rows { lines: out, extra }, pos_of)
 }
