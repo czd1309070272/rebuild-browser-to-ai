@@ -64,16 +64,22 @@ cargo build --release
 | `outline` | 列出标题和大小，配合 `read section=N` 只取一部分 |
 | `find` | 在页面（含折叠区域）里搜索，只返回匹配的行 |
 | `expand` | 展开折叠区域（导航、侧栏、页脚默认折叠） |
+| `extract` | 把一个 `<table>`（`read`/`open`/`find` 标出的 `table` 元素）按行列读出来，而不是混在正文里；长表格自己翻页，列数比表头少的行会标注，不悄悄错位（`colspan`/`rowspan` 不展开） |
 | `scroll` | 像用户一样滚动，让懒加载内容出现 |
 | `click` | 按编号点击 |
 | `type` | 替换输入框、文本域或富文本编辑器的内容，可选回车 |
 | `select` | 选择 `<select>` 的选项 |
 | `fill` | 一次填多个字段：文本、下拉、自定义下拉、复选框、单选、开关、文件 |
 | `upload` | 给文件输入或上传、拖放区域提供文件 |
+| `media` | 列出页面的图片、视频、音频（编号、尺寸、alt、地址）；`save_to` 存成文件（带页面自己的 cookie），只在用户要求时存 |
 | `tab` | 列出、切换、关闭标签页（新开的标签页会被自动跟随） |
 | `handoff` | 把当前页面交给用户，在可见窗口里完成登录、二次验证、验证码、支付确认 |
 | `resume` | 用户做完后回到自动化，保留登录态 |
 | `clear_site` | 清除一个站点的 cookie 和存储数据（仅在用户要求时） |
+| `remember` | 站点记忆：把一个元素怎么找（和/或一句经验笔记）记在当前站点（host）名下，同名再记会覆盖这次给的那部分，保留另一部分 |
+| `recall` | 读回站点记忆：带名字就把定位器在当前页面重新解析成元素编号，连同笔记一起返回；不带名字列出这个站点记住的全部。定位器连续几次解析失败会自动被忘掉 |
+| `forget` | 删掉一条站点记忆 |
+| `forget_site` | 清空当前站点记住的全部；只删一条用 `forget` |
 | `screenshot` | 仅 `AIB_VISION=1`。见下 |
 | `click_at` | 仅 `AIB_VISION=1`。见下 |
 | `console` | 仅 `AIB_DEV=1`。页面打印和抛出的内容：控制台消息和未捕获错误，附文件和行号。可按 `level`、`contains` 过滤，`new` 只看上次之后的 |
@@ -148,6 +154,7 @@ aib login https://example.com/
 - **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%USERPROFILE%\.aib\evidence\<启动时间>-<pid>\`（`AIB_HOME` 可改根目录）。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。
 - **页面冻结后自动恢复。** 页面死循环、浏览器崩溃或被关掉时，这一步会报错，浏览器被关闭；下一条命令自动起一个新浏览器，回到冻结前的那一页，cookie、已输入的字段、选择、滚动位置都放回去，回复开头说明做了什么。点击、输入这类按编号操作的命令不会在新页面上执行（编号是新的），回复里是新页面的内容，从中重新选。
 - **动画走完再动。** 页面自己的有限动画和过渡（菜单滑入、对话框淡入）还在播放时，操作后的等待会等它们结束（最多 0.7 秒），避免在半路点击、取页面。无限动画（转圈）不等。
+- **站点记忆。** `remember`/`recall`/`forget`/`forget_site` 存在 `<AIB_HOME>/memory/<host>.json`，按站点的 host 分文件；本机、私有网段这类开发主机按 `host:port` 分（不同端口通常是不相关的项目），公网站点不分端口。单站点最多记 50 条，超了按最久没用到的自动挤掉；一条定位器连续解析失败几次会自动遗忘，不用靠手动清理。
 
 ## 控制另一台电脑的浏览器（`aib serve` / `--remote`）
 
@@ -215,6 +222,7 @@ aib read [--page N] [--section N]
 aib find <文字>                 只给包含它的行
 aib outline                     标题列表
 aib expand <region>             展开折叠区
+aib extract <id> [--page N]     把 [N table: ...] 标记的表格按行列读出来，不混在正文里（id 来自 read/open/find）
 aib click <id>
 aib type <id> <文字> [--submit] 替换输入框的值（文字写 - 则从标准输入读）
 aib select <id> <选项>
@@ -223,6 +231,9 @@ aib upload <id> <文件> ...      相对路径按当前目录解析
 aib press <键> [--id N]         按键（Enter、Escape、Tab、方向键、Control+a ...），给自绘下拉、滑块、菜单用
 aib scroll [down|up|top|bottom] [屏数] [--id N]   --id：滚动该元素所在的带滚动条的盒子（条款文本、列表、表格）
 aib tab list | switch <n> | close <n>
+aib remember <name> [--id N] [--note 文字]   记住一个元素怎么找，和/或一句经验笔记，归在当前站点名下
+aib recall [<name>]             读回来（不带名字就列出这个站点记住的全部）
+aib forget <name> | aib forget-site           删掉一条，或清空这个站点记住的全部
 aib handoff | resume            把页面交给用户（登录、验证），再收回
 aib screenshot [id] [--grid] [--no-marks]   存成文件并打印路径（需要 AIB_VISION=1）
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
