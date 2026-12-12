@@ -38,7 +38,9 @@ fn now() -> u64 {
 }
 
 fn file(host: &str) -> std::path::PathBuf {
-    crate::home::root().join("memory").join(format!("{host}.json"))
+    // a colon (a dev host's port, kept in `host` - see `memory_host`) is not valid in a Windows
+    // file name
+    crate::home::root().join("memory").join(format!("{}.json", host.replace(':', "_")))
 }
 
 fn load(host: &str) -> SiteMemory {
@@ -108,9 +110,17 @@ impl Session {
         bail!("could not find a locator for element {id} that resolves back to it")
     }
 
+    /// The host memory is kept under: just the host for a public site (the port is never
+    /// meaningful there), but host:port for a developer's own host (loopback, private network,
+    /// *.localhost, *.test, AIB_DEV_HOSTS) - different ports there are usually unrelated projects,
+    /// not the same site on a different door.
     fn memory_host(&self) -> Result<String> {
         let page = self.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
-        site_host(&page.url).ok_or_else(|| anyhow!("{} has no host to remember this under", page.url))
+        let host = site_host(&page.url).ok_or_else(|| anyhow!("{} has no host to remember this under", page.url))?;
+        Ok(match site_port(&page.url) {
+            Some(p) if crate::dev::dev_host(&host) => format!("{host}:{p}"),
+            _ => host,
+        })
     }
 
     /// Save how to find `id` again under `name`, and/or a note of experience about the site;

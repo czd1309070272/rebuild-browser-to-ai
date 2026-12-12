@@ -1,9 +1,31 @@
 """Site memory: remember/recall/forget/forget_site. memory.html and memory2.html share a host (same
 test server) but have different content, so navigating between them exercises the real case this is
 for: a locator saved on one page of a site no longer matching once the site moves on."""
-import json, subprocess, sys
+import json, os, socket, subprocess, sys, threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 exe, base = sys.argv[1], sys.argv[2]
+
+
+def serve_second():
+    """A second server on another port of the same host (127.0.0.1), for the port-isolation
+    check below: on a dev host, a different port is usually a different, unrelated project."""
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def __init__(self, *a, **k):
+            super().__init__(*a, directory=here, **k)
+
+        def log_message(self, *a):
+            pass
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = ThreadingHTTPServer(("127.0.0.1", port), Quiet)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{port}"
+
 p = subprocess.Popen([exe, "mcp"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
 n = 0
 fails = 0
@@ -66,6 +88,16 @@ r3, _ = tool("recall", name="gone box")
 check("third miss: forgotten on its own", "Forgotten" in r3, r3)
 r4, _ = tool("recall", name="gone box")
 check("gone for good: recall now finds nothing", "Nothing remembered" in r4, r4)
+
+# 127.0.0.1 is a dev host: a different port there is usually a different, unrelated project, so
+# memory made on one port must not leak into another just because the host string matches
+tool("remember", name="port probe", note="should stay on this port only")
+srv2, base2 = serve_second()
+tool("open", url=base2 + "/memory.html")
+listing, _ = tool("recall")
+check("a memory made on one localhost port does not leak into another", "port probe" not in listing, listing)
+srv2.shutdown()
+tool("open", url=base + "/memory2.html")
 
 # cap + LRU eviction: fill a host up to the cap with note-only memories, then push one more past it
 for i in range(50):
