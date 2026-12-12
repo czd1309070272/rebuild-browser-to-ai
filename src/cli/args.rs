@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 pub const COMMANDS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "extract", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot", "media", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
+    "resume", "screenshot", "media", "remember", "recall", "forget", "forget-site", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "serve", "remote", "daemon", "help",
 ];
 
@@ -19,7 +19,7 @@ pub const DEV_TOOLS: &[&str] = &[
 /// What a command line may ask the daemon for.
 pub const TOOLS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "extract", "click", "click_at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
-    "resume", "screenshot", "media", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
+    "resume", "screenshot", "media", "remember", "recall", "forget", "forget_site", "console", "network", "check", "wait_for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
     "visual_diff", "export_test", "inspect", "evidence",
 ];
 
@@ -52,6 +52,9 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib press <key> [--id N]        press a key on the focused element (or on element N): Enter, Escape, Tab, ArrowDown, Control+a ...
   aib scroll [down|up|top|bottom] [screens] [--id N]   --id: scroll the box element N is in (a terms text, a list), not the page
   aib tab list | switch <n> | close <n>
+  aib remember <name> [--id N] [--note TEXT]   save how to find an element again, and/or a note of experience, for this site
+  aib recall [<name>]             read it back (without a name: everything remembered for this site)
+  aib forget <name> | aib forget-site           delete one site memory, or everything remembered for this site
   aib handoff | resume            give the page to the user (login, verification), take it back
   aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
   aib media [--kind image|video|audio|track] [--contains T] [--limit N]   the page's pictures, videos, sounds with addresses
@@ -272,9 +275,11 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("regen-token", "regen-token", On),
     ];
     static FILL: &[Opt] = &[o("fields", "", Str)]; // a JSON list, read by hand
+    static REMEMBER: &[Opt] = &[o("id", "id", Int), o("note", "note", Str)];
     match cmd {
         "read" => (READ, false),
         "expand" | "extract" => (EXPAND, false),
+        "remember" => (REMEMBER, false),
         "click-at" => (CLICK_AT, false),
         "press" | "scroll" => (CLICK_AT, false), // --id N
         "type" => (TYPE, true),
@@ -460,6 +465,21 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
             args["id"] = json!(number(p, 0, "id", "aib extract <id> [--page N]")?);
             "extract"
         }
+        "remember" => {
+            args["name"] = json!(p.pos.first().ok_or_else(|| anyhow!("missing name. usage: aib remember <name> [--id N] [--note TEXT]"))?);
+            "remember"
+        }
+        "recall" => {
+            if let Some(n) = p.pos.first() {
+                args["name"] = json!(n);
+            }
+            "recall"
+        }
+        "forget" => {
+            args["name"] = json!(p.pos.first().ok_or_else(|| anyhow!("missing name. usage: aib forget <name>"))?);
+            "forget"
+        }
+        "forget-site" => "forget_site",
         "click" => {
             if let (Some(id), _) = lead(p, "aib click <id>  (or an element by --testid / --css / --text / --role)")? {
                 args["id"] = json!(id);
@@ -762,6 +782,7 @@ mod tests {
         for (cmd, a) in [("open", vec!["u"]), ("read", vec![]), ("find", vec!["x"]), ("outline", vec![]), ("expand", vec!["1"]), ("extract", vec!["1"]), ("click", vec!["1"]),
             ("click-at", vec!["1", "2"]), ("type", vec!["1", "t"]), ("select", vec!["1", "o"]), ("fill", vec!["1=a"]), ("upload", vec!["1", "f"]),
             ("scroll", vec![]), ("tab", vec!["list"]), ("handoff", vec![]), ("resume", vec![]), ("screenshot", vec![]),
+            ("remember", vec!["name"]), ("recall", vec![]), ("forget", vec!["name"]), ("forget-site", vec![]),
             ("console", vec![]), ("network", vec![]), ("check", vec![]), ("wait-for", vec!["--network-idle"]), ("steps", vec!["[]"]),
             ("evaluate", vec!["1"]), ("emulate", vec![]), ("storage", vec![]), ("media", vec![]), ("perf", vec![]), ("a11y", vec![]),
             ("visual-diff", vec!["n"]), ("export-test", vec![]), ("inspect", vec!["1"]), ("evidence", vec!["off"])]

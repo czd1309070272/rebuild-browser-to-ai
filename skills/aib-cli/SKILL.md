@@ -25,6 +25,9 @@ aib upload <id> <文件> ...       只传用户要求上传的文件；相对路
 aib press <键> [--id N]          按键：Enter Escape Tab Backspace ArrowDown ArrowRight Home End Space Control+a Shift+Tab ...（没有 --id 就按在当前焦点上）。自绘下拉、滑块、菜单、关弹层靠它
 aib scroll [down|up|top|bottom] [屏数] [--id N]   --id：滚动那个元素所在的带滚动条的盒子（条款文本、列表、表格），不是整页
 aib tab list | switch <n> | close <n>
+aib remember <名字> [--id N] [--note 文字]   记住一个元素怎么找，和/或一句经验笔记，归在当前站点名下
+aib recall [<名字>]              读回来（不带名字就列出这个站点记住的全部）；定位器连续几次都找不到会自动忘掉
+aib forget <名字> | aib forget-site          忘掉一条，或者忘掉这个站点记住的全部
 aib handoff | aib resume         把页面交给用户（登录、验证），之后收回
 aib screenshot [id] [--grid] [--no-marks]   存成图片，打印路径（需要 AIB_VISION=1）；用 Read 工具看图
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）

@@ -18,6 +18,7 @@ mod js;
 mod launch;
 mod locator;
 mod media;
+mod memory;
 mod nav;
 pub mod record;
 mod shot;

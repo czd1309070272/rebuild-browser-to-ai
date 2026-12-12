@@ -22,6 +22,9 @@
 !/tests/extract.html
 !/tests/ads_test.py
 !/tests/ads.html
+!/tests/memory_test.py
+!/tests/memory.html
+!/tests/memory2.html
 !/tests/tabs.html
 !/tests/tab_child.html
 !/tests/actiondiff.html

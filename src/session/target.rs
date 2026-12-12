@@ -25,6 +25,7 @@ pub fn role_selector(role: &str) -> String {
         "button" => "button,[role=button],input[type=button],input[type=submit],input[type=reset]".into(),
         "link" => "a[href],[role=link]".into(),
         "textbox" => "input:not([type]),input[type=text],input[type=email],input[type=search],input[type=tel],input[type=url],input[type=password],input[type=number],textarea,[role=textbox]".into(),
+        "searchbox" => "input[type=search],[role=searchbox]".into(),
         "checkbox" => "input[type=checkbox],[role=checkbox]".into(),
         "radio" => "input[type=radio],[role=radio]".into(),
         "combobox" => "select,[role=combobox]".into(),

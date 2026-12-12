@@ -53,7 +53,7 @@ pub struct Runner {
 /// so they are not carried out on a guess.
 fn needs_old_ids(name: &str, args: &Value) -> bool {
     matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload" | "expand")
-        || (name == "scroll" && args["id"].is_u64())
+        || (matches!(name, "scroll" | "remember") && args["id"].is_u64())
 }
 
 impl Runner {
@@ -627,6 +627,21 @@ sign-ins and cookies from it are not kept",
 Sign-ins on {host} are gone; reload or open the site to continue."
             ));
         }
+        "remember" => {
+            let name = string("name")?;
+            let id = args["id"].as_u64().map(|v| v as u32);
+            let note = args["note"].as_str().map(str::to_owned);
+            return Ok(s.remember(&name, id, note).await?);
+        }
+        "recall" => {
+            let name = args["name"].as_str().map(str::to_owned);
+            return Ok(s.recall(name.as_deref()).await?);
+        }
+        "forget" => {
+            let name = string("name")?;
+            return Ok(s.forget(&name)?);
+        }
+        "forget_site" => return Ok(s.forget_site()?),
         "extract" => {
             let page = s.last.as_ref().ok_or_else(|| anyhow!("no page loaded; call open first"))?;
             let head = format!("# {}\n{}", page.title, page.url);

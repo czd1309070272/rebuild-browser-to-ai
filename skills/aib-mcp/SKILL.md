@@ -26,7 +26,11 @@ aib 把网页变成紧凑的文本，每个可操作的元素带编号 `[12 butt
 | `tab` list / switch / close | 新标签页会自动跟随；用它列出、切换、关闭 |
 | `handoff` / `resume` | 把页面交给用户（登录、验证），之后收回 |
 | `screenshot`、`click_at` | 只有设置了 `AIB_VISION=1` 才有；给画布、图表、自绘控件用 |
-| `clear_site` | 清除一个站点的 cookie 和存储，会让用户退出登录，只在用户要求时用 |
+| `remember` name [id] [note] | 记住一个元素怎么找，和/或一句经验笔记，归在当前站点（host）名下；同名再记会覆盖你这次给的那部分，保留另一部分 |
+| `recall` [name] | 读回来：有 name 就把定位器在当前页面上重新解析成元素编号，和笔记一起返回；没有 name 就列出这个站点记住的全部。定位器连续失败几次会自动被忘掉 |
+| `forget` name | 忘掉一条 |
+| `forget_site` | 忘掉当前站点记住的全部；只删一条用 `forget` |
+| `clear_site` | 清除一个站点的 cookie 和存储，会让用户退出登录，只在用户要求时用（跟 `forget_site` 不是一回事，那个只管 aib 自己记的笔记） |
 
 所有返回页面的工具都接受 `budget`（每页最多多少字符，默认 8000，最小 500）。`console`、`network`、`check`、`evaluate` 等只在开发模式（`AIB_DEV=1`）出现，用于测用户自己的网页应用。
 
