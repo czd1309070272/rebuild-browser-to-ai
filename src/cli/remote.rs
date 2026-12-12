@@ -434,8 +434,11 @@ fn evidence_op(op: &str, req: &Value) -> Result<Value> {
 /// another computer. Only `memory`'s own file names (`<host or host_port>.json`) are read, so a
 /// request cannot reach any other file.
 fn memory_list_op() -> Result<Value> {
-    let root = crate::home::root().join("memory");
-    let mut hosts: Vec<Value> = std::fs::read_dir(&root)
+    memory_list_from(&crate::home::root().join("memory"))
+}
+
+fn memory_list_from(root: &std::path::Path) -> Result<Value> {
+    let mut hosts: Vec<Value> = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
@@ -640,5 +643,34 @@ mod tests {
     #[test]
     fn tokens_compare_whole() {
         assert!(same("abc", "abc") && !same("abc", "abd") && !same("abc", "ab") && !same("", "a"));
+    }
+
+    #[test]
+    fn memory_list_reads_hosts_and_skips_junk() {
+        let d = std::env::temp_dir().join(format!("aib-memlist-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("example.com.json"),
+            r#"{"next_seq":2,"entries":{"search box":{"target":{"role":"searchbox"},"note":"a note","saved_at":1700000000,"seq":2,"misses":1}}}"#,
+        )
+        .unwrap();
+        // a dev host's port, kept as '_' in the file name, comes back as a colon
+        std::fs::write(d.join("localhost_3000.json"), r#"{"next_seq":1,"entries":{"e":{"saved_at":1,"seq":1,"misses":0}}}"#).unwrap();
+        // an empty one (every entry already forgotten) and a non-memory file are both ignored
+        std::fs::write(d.join("empty.com.json"), r#"{"next_seq":0,"entries":{}}"#).unwrap();
+        std::fs::write(d.join("readme.txt"), b"not memory").unwrap();
+
+        let v = memory_list_from(&d).unwrap();
+        let hosts = v["hosts"].as_array().unwrap();
+        assert_eq!(hosts.len(), 2, "{v}");
+        let example = hosts.iter().find(|h| h["host"] == "example.com").unwrap();
+        let entry = &example["entries"][0];
+        assert_eq!(entry["name"], "search box");
+        assert_eq!(entry["locator"], true);
+        assert_eq!(entry["note"], "a note");
+        assert_eq!(entry["misses"], 1);
+        assert!(hosts.iter().any(|h| h["host"] == "localhost:3000"), "{v}");
+
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
