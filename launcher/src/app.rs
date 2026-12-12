@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 enum Tab {
     Sessions,
     Remote,
+    Memory,
     Options,
     Connect,
     Evidence,
@@ -56,6 +57,8 @@ enum Msg {
     Note(String),
     Remote(String, RInfo),
     Server(bool),
+    MemLocal(Vec<files::MemHost>),
+    MemRemote(String, Result<Vec<files::MemHost>, String>),
 }
 
 pub struct App {
@@ -97,6 +100,9 @@ pub struct App {
     logs: Vec<PathBuf>,
     log_sel: Option<usize>,
     log_text: String,
+    mem_local: Vec<files::MemHost>,
+    mem_remote: HashMap<String, Result<Vec<files::MemHost>, String>>,
+    mem_asked: bool,
     // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
     shot: Option<(PathBuf, Instant, f32, bool)>,
 }
@@ -140,6 +146,9 @@ impl App {
             logs: Vec::new(),
             log_sel: None,
             log_text: String::new(),
+            mem_local: Vec::new(),
+            mem_remote: HashMap::new(),
+            mem_asked: false,
             shot: std::env::var_os("AIB_LAUNCHER_SHOT").map(|p| {
                 let secs = std::env::var("AIB_LAUNCHER_SHOT_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5);
                 (PathBuf::from(p), Instant::now(), secs, false)
@@ -149,7 +158,7 @@ impl App {
         app.remotes = files::remotes();
         app.ev_source = std::env::var("AIB_LAUNCHER_SOURCE").ok().filter(|s| !s.is_empty());
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
-            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote].get(t).copied().unwrap_or(Tab::Sessions));
+            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote, Tab::Memory].get(t).copied().unwrap_or(Tab::Sessions));
         }
         if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
             // development aid: open the evidence page on this run (0 = newest)
@@ -168,6 +177,7 @@ impl App {
         self.tab = t;
         match t {
             Tab::Remote => self.refresh_remotes(),
+            Tab::Memory => self.load_memory(),
             Tab::Evidence => self.load_evidence(),
             Tab::Logs => {
                 self.logs = files::logs();
@@ -250,6 +260,13 @@ impl App {
                     self.scan = Some(result);
                 }
                 Msg::Server(up) => self.server_up = up,
+                Msg::MemLocal(h) => {
+                    self.mem_local = h;
+                    self.mem_asked = true;
+                }
+                Msg::MemRemote(name, res) => {
+                    self.mem_remote.insert(name, res);
+                }
                 Msg::Note(n) => {
                     self.working = self.working.saturating_sub(1);
                     self.note = (n, Instant::now());
@@ -293,6 +310,25 @@ impl App {
             let _ = tx.send(Msg::Server(listen.is_some_and(|l| files::server_up(&l))));
             ctx.request_repaint();
         });
+    }
+
+    /// This computer's site memory, read straight off disk; every known remote's, asked for on its
+    /// own thread (it is a network call, and more than one computer may be checked at once).
+    fn load_memory(&mut self) {
+        let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let hosts = files::memory_hosts();
+            let _ = tx.send(Msg::MemLocal(hosts));
+            ctx.request_repaint();
+        });
+        for r in self.remotes.clone() {
+            let (tx, ctx) = (self.tx.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let res = files::remote_memory(&r);
+                let _ = tx.send(Msg::MemRemote(r.name.clone(), res));
+                ctx.request_repaint();
+            });
+        }
     }
 
     fn load_evidence(&mut self) {
@@ -411,6 +447,7 @@ impl eframe::App for App {
                 let items = [
                     (Tab::Sessions, Icon::Sessions, "会话", if total == 0 { None } else { Some(n.as_str()) }),
                     (Tab::Remote, Icon::Remote, "远程", None),
+                    (Tab::Memory, Icon::Memory, "记忆", None),
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
                     (Tab::Evidence, Icon::Evidence, "证据", None),
@@ -459,6 +496,7 @@ impl eframe::App for App {
                     Tab::Sessions => self.sessions_tab(ui),
                     Tab::Options => self.options_tab(ui),
                     Tab::Remote => self.remote_tab(ui),
+                    Tab::Memory => self.memory_tab(ui),
                     _ => self.connect_tab(ui),
                     }
                 });
@@ -1023,6 +1061,56 @@ impl App {
         }
     }
 
+    fn memory_tab(&mut self, ui: &mut egui::Ui) {
+        kit::page_title(ui, "记忆", "AI 用 remember/recall 在各个站点下记住的定位器和经验笔记，按电脑分开显示，互不相混。");
+        ui.horizontal(|ui| {
+            if kit::btn_ghost(ui, "刷新").clicked() {
+                self.load_memory();
+            }
+            if kit::btn_ghost(ui, "打开文件夹").clicked() {
+                run::reveal(&files::memory_dir());
+            }
+        });
+        ui.add_space(6.0);
+
+        kit::caption(ui, "这台电脑");
+        if self.mem_local.is_empty() {
+            kit::card(ui, |ui| {
+                ui.label(RichText::new(if self.mem_asked { "还没有记住任何站点" } else { "读取中…" }).color(MUTED));
+            });
+        } else {
+            for h in &self.mem_local {
+                memory_host_card(ui, h);
+            }
+        }
+
+        for r in self.remotes.clone() {
+            kit::caption(ui, &format!("{}（远程）", r.name));
+            match self.mem_remote.get(&r.name) {
+                None => {
+                    kit::card(ui, |ui| {
+                        ui.label(RichText::new("读取中…").color(MUTED));
+                    });
+                }
+                Some(Err(e)) => {
+                    kit::card(ui, |ui| {
+                        ui.colored_label(BAD, e);
+                    });
+                }
+                Some(Ok(hosts)) if hosts.is_empty() => {
+                    kit::card(ui, |ui| {
+                        ui.label(RichText::new("那台电脑上还没有记住任何站点").color(MUTED));
+                    });
+                }
+                Some(Ok(hosts)) => {
+                    for h in hosts {
+                        memory_host_card(ui, h);
+                    }
+                }
+            }
+        }
+    }
+
     fn evidence_tab(&mut self, ui: &mut egui::Ui) {
         kit::page_title(ui, "证据", if self.ev_source.is_some() { "每步改变页面的操作，那台电脑上的 aib 都存了截图和日志，这里按需取来看；AI 看不到。" } else { "每步改变页面的操作，aib 都在本机存了截图和日志；AI 看不到。" });
         let mut pick_dir: Option<usize> = None;
@@ -1207,6 +1295,35 @@ fn step_head(ui: &mut egui::Ui, n: u32, title: &str, sub: &str) {
             ui.label(bold(title, 17.0));
             ui.label(RichText::new(sub).size(13.0).color(MUTED));
         });
+    });
+}
+
+fn memory_host_card(ui: &mut egui::Ui, h: &files::MemHost) {
+    kit::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(mono(&h.host, 15.5).color(ACCENT));
+            kit::pill(ui, &format!("{} 条", h.entries.len()), MUTED);
+        });
+        for (i, e) in h.entries.iter().enumerate() {
+            if i > 0 {
+                ui.separator();
+            }
+            ui.horizontal(|ui| {
+                ui.label(bold(&e.name, 14.5));
+                if e.locator {
+                    kit::pill(ui, "有定位器", ACCENT2);
+                }
+                if e.misses > 0 {
+                    kit::pill(ui, &format!("连续 {} 次没找到", e.misses), WARN);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(files::ago(e.saved_at)).size(12.0).color(DIM));
+                });
+            });
+            if let Some(n) = &e.note {
+                ui.label(RichText::new(n).size(13.0).color(MUTED));
+            }
+        }
     });
 }
 

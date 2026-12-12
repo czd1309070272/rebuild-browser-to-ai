@@ -21,6 +21,10 @@ pub fn evidence_root() -> PathBuf {
     local_root().join("evidence")
 }
 
+pub fn memory_dir() -> PathBuf {
+    local_root().join("memory")
+}
+
 /// Where earlier versions kept it.
 fn old_evidence_root() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("aib").join("evidence")
@@ -192,8 +196,87 @@ pub fn log_label(p: &Path) -> String {
     format!("{name}  ·  {when}")
 }
 
+// ---- site memory (`remember`/`recall`) ----
+
+pub struct MemEntry {
+    pub name: String,
+    pub locator: bool,
+    pub note: Option<String>,
+    pub saved_at: u64,
+    pub misses: u64,
+}
+
+pub struct MemHost {
+    pub host: String,
+    pub entries: Vec<MemEntry>,
+}
+
+fn mem_entries(v: &Value) -> Vec<MemEntry> {
+    let mut v: Vec<MemEntry> = v
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|e| MemEntry {
+            name: e["name"].as_str().unwrap_or("").to_string(),
+            locator: e["locator"].as_bool().unwrap_or(false),
+            note: e["note"].as_str().map(str::to_string),
+            saved_at: e["saved_at"].as_u64().unwrap_or(0),
+            misses: e["misses"].as_u64().unwrap_or(0),
+        })
+        .collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+/// This computer's own site memory, one entry per host (see aib's `session::memory`).
+pub fn memory_hosts() -> Vec<MemHost> {
+    let mut out: Vec<MemHost> = std::fs::read_dir(memory_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("json") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_string();
+            // the one colon a dev host:port can have becomes '_' in the file name (see
+            // `session::memory::file`); a host is never written with a literal underscore
+            let host = stem.replacen('_', ":", 1);
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+            let entries: Vec<MemEntry> = v["entries"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, e)| MemEntry {
+                    name: name.clone(),
+                    locator: e["target"].is_object(),
+                    note: e["note"].as_str().map(str::to_string),
+                    saved_at: e["saved_at"].as_u64().unwrap_or(0),
+                    misses: e["misses"].as_u64().unwrap_or(0),
+                })
+                .collect();
+            (!entries.is_empty()).then(|| MemHost { host, entries })
+        })
+        .collect();
+    out.sort_by(|a, b| a.host.cmp(&b.host));
+    out
+}
+
+/// Another computer's site memory, fetched through its aib server.
+pub fn remote_memory(r: &RemoteRow) -> Result<Vec<MemHost>, String> {
+    let v = remote_call(r, serde_json::json!({"op": "memory_list"}))?;
+    Ok(v["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| Some(MemHost { host: h["host"].as_str()?.to_string(), entries: mem_entries(&h["entries"]) }))
+        .collect())
+}
+
 // ---- other computers ----
 
+#[derive(Clone)]
 pub struct RemoteRow {
     pub device_id: Option<String>,
     pub name: String,

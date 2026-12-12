@@ -182,6 +182,7 @@ pub enum Icon {
     Evidence,
     Logs,
     Remote,
+    Memory,
 }
 
 fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -221,6 +222,15 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
             p.line_segment([c + vec2(-7.0, -5.0), c + vec2(-2.0, 0.0)], s);
             p.line_segment([c + vec2(-2.0, 0.0), c + vec2(-7.0, 5.0)], s);
             p.line_segment([c + vec2(1.0, 6.0), c + vec2(8.0, 6.0)], s);
+        }
+        Icon::Memory => {
+            // a bookmark: remembered for later
+            let (tl, tr, bl, br, notch) = (c + vec2(-6.0, -8.0), c + vec2(6.0, -8.0), c + vec2(-6.0, 8.0), c + vec2(6.0, 8.0), c + vec2(0.0, 2.0));
+            p.line_segment([tl, tr], s);
+            p.line_segment([tl, bl], s);
+            p.line_segment([tr, br], s);
+            p.line_segment([bl, notch], s);
+            p.line_segment([br, notch], s);
         }
     }
 }

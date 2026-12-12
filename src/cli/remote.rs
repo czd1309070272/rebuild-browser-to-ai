@@ -430,6 +430,42 @@ fn evidence_op(op: &str, req: &Value) -> Result<Value> {
     }
 }
 
+/// Every host this computer has site memory for (see `remember`/`recall`), for a window on
+/// another computer. Only `memory`'s own file names (`<host or host_port>.json`) are read, so a
+/// request cannot reach any other file.
+fn memory_list_op() -> Result<Value> {
+    let root = crate::home::root().join("memory");
+    let mut hosts: Vec<Value> = std::fs::read_dir(&root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            if path.extension().and_then(|x| x.to_str()) != Some("json") {
+                return None;
+            }
+            let stem = path.file_stem()?.to_str()?.to_string();
+            // `memory` turns the one colon a dev host:port can have into '_' for the file name; a
+            // host never has a literal underscore (it is only letters, digits, '.', '-'), so this
+            // is always safe to undo
+            let host = stem.replacen('_', ":", 1);
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+            let entries: Vec<Value> = v["entries"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(name, e)| {
+                    json!({"name": name, "locator": e["target"].is_object(), "note": e["note"].as_str(),
+                           "saved_at": e["saved_at"].as_u64().unwrap_or(0), "misses": e["misses"].as_u64().unwrap_or(0)})
+                })
+                .collect();
+            (!entries.is_empty()).then(|| json!({"host": host, "entries": entries}))
+        })
+        .collect();
+    hosts.sort_by(|a, b| a["host"].as_str().unwrap_or("").cmp(b["host"].as_str().unwrap_or("")));
+    Ok(json!({"ok": true, "hosts": hosts}))
+}
+
 async fn reply(wr: &mut tokio::net::tcp::OwnedWriteHalf, v: Value) {
     let _ = wr.write_all(format!("{v}\n").as_bytes()).await;
     let _ = wr.flush().await;
@@ -468,6 +504,7 @@ async fn handle(sock: TcpStream, token: &str) {
             Ok(json!({"ok": true, "text": format!("stopped {n} session(s)")}))
         }
         "evidence_runs" | "evidence_steps" | "evidence_shot" => evidence_op(&op, &req),
+        "memory_list" => memory_list_op(),
         "ping" | "stop" | "call" => {
             if let Some(o) = req.as_object_mut() {
                 o.remove("token");
