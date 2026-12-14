@@ -62,7 +62,7 @@ pub fn find(name: &str) -> Result<Remote> {
 /// The wire call: one request, one answer. Every call is written to this computer's own audit log
 /// (`crate::audit`) before returning, whether it reached the other computer or not.
 pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> Result<Value> {
-    let started = std::time::Instant::now();
+    let started = crate::audit::now_ms();
     let op = req["op"].as_str().unwrap_or("").to_string();
     let tool = req["name"].as_str().map(str::to_string);
     let args = req.get("args").cloned();
@@ -84,7 +84,7 @@ pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> 
         Ok(serde_json::from_str(&line)?)
     }
     .await;
-    crate::audit::log(&r.name, &op, tool.as_deref(), args.as_ref(), &result, started.elapsed());
+    crate::audit::log(&r.name, &op, tool.as_deref(), args.as_ref(), &result, started, crate::audit::now_ms());
     result
 }
 

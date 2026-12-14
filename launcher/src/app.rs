@@ -104,7 +104,10 @@ pub struct App {
     mem_local: Vec<files::MemHost>,
     mem_remote: HashMap<String, Result<Vec<files::MemHost>, String>>,
     mem_asked: bool,
-    audit: Vec<files::AuditEntry>,
+    audit_all: Vec<files::AuditEntry>,
+    audit_filter: Option<String>,
+    audit_page: usize,
+    audit_sel: Option<usize>,
     // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
     shot: Option<(PathBuf, Instant, f32, bool)>,
 }
@@ -151,7 +154,10 @@ impl App {
             mem_local: Vec::new(),
             mem_remote: HashMap::new(),
             mem_asked: false,
-            audit: Vec::new(),
+            audit_all: Vec::new(),
+            audit_filter: None,
+            audit_page: 0,
+            audit_sel: None,
             shot: std::env::var_os("AIB_LAUNCHER_SHOT").map(|p| {
                 let secs = std::env::var("AIB_LAUNCHER_SHOT_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5);
                 (PathBuf::from(p), Instant::now(), secs, false)
@@ -181,7 +187,7 @@ impl App {
         match t {
             Tab::Remote => self.refresh_remotes(),
             Tab::Memory => self.load_memory(),
-            Tab::Audit => self.audit = files::audit_entries(500),
+            Tab::Audit => self.load_audit(),
             Tab::Evidence => self.load_evidence(),
             Tab::Logs => {
                 self.logs = files::logs();
@@ -333,6 +339,14 @@ impl App {
                 ctx.request_repaint();
             });
         }
+    }
+
+    /// Re-reads the audit log, keeping the current machine filter; the file is capped by the
+    /// writer, so reading it whole and paging in memory is cheap enough.
+    fn load_audit(&mut self) {
+        self.audit_all = files::audit_all(self.audit_filter.as_deref());
+        self.audit_page = 0;
+        self.audit_sel = None;
     }
 
     fn load_evidence(&mut self) {
@@ -1118,38 +1132,110 @@ impl App {
     }
 
     fn audit_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "审计", "这台电脑发给别的电脑的每条指令：发给谁、是什么、成功与否、花了多久。只是这台电脑自己的记录，不是对方的证据（证据留在对方那台电脑上）。");
+        const PAGE_SIZE: usize = 25;
+        kit::page_title(ui, "审计", "这台电脑发给别的电脑的每条指令：发给谁、是什么、成功与否、开始和结束时间、返回了什么。只是这台电脑自己的记录，不是对方的证据（证据留在对方那台电脑上）。");
+
+        let mut new_filter: Option<Option<String>> = None;
+        let mut reload = false;
         ui.horizontal(|ui| {
+            let mut names: Vec<String> = self.remotes.iter().map(|r| r.name.clone()).collect();
+            for e in &self.audit_all {
+                if !names.contains(&e.remote) {
+                    names.push(e.remote.clone());
+                }
+            }
+            names.sort();
+            egui::ComboBox::from_id_salt("auditmachine")
+                .width(170.0)
+                .selected_text(self.audit_filter.clone().unwrap_or_else(|| "全部电脑".into()))
+                .show_ui(ui, |ui| {
+                    if ui.selectable_label(self.audit_filter.is_none(), "全部电脑").clicked() {
+                        new_filter = Some(None);
+                    }
+                    for n in names {
+                        if ui.selectable_label(self.audit_filter.as_deref() == Some(n.as_str()), &n).clicked() {
+                            new_filter = Some(Some(n));
+                        }
+                    }
+                });
             if kit::btn_ghost(ui, "刷新").clicked() {
-                self.audit = files::audit_entries(500);
+                reload = true;
             }
             if kit::btn_ghost(ui, "打开文件").clicked() {
                 run::reveal(&files::audit_file());
             }
         });
+        if let Some(f) = new_filter {
+            self.audit_filter = f;
+            reload = true;
+        }
+        if reload {
+            self.load_audit();
+        }
         ui.add_space(6.0);
-        if self.audit.is_empty() {
+
+        if self.audit_all.is_empty() {
             kit::card(ui, |ui| {
                 ui.label(RichText::new("还没有发给别的电脑的指令").color(MUTED));
             });
             return;
         }
-        for e in &self.audit {
-            kit::card(ui, |ui| {
+
+        let total = self.audit_all.len();
+        let pages = total.div_ceil(PAGE_SIZE).max(1);
+        if self.audit_page >= pages {
+            self.audit_page = pages - 1;
+        }
+        let start = self.audit_page * PAGE_SIZE;
+        let end = (start + PAGE_SIZE).min(total);
+        let detail = self.audit_sel.and_then(|i| self.audit_all.get(i)).cloned();
+
+        let gap = ui.spacing().item_spacing.x;
+        let total_w = ui.available_width();
+        let left_w = 480.0f32.min(total_w * 0.55);
+        let right_w = (total_w - left_w - gap - 2.0).max(260.0);
+        let h = (ui.available_height() - 4.0).max(300.0);
+
+        let mut picked: Option<usize> = None;
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui_with_layout(vec2(left_w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                egui::ScrollArea::vertical().id_salt("auditlist").max_height(h - 34.0).auto_shrink([false, false]).show(ui, |ui| {
+                    for (i, e) in self.audit_all[start..end].iter().enumerate() {
+                        audit_row(ui, start + i, e, self.audit_sel == Some(start + i), &mut picked);
+                    }
+                });
                 ui.horizontal(|ui| {
-                    kit::status_dot(ui, if e.ok { GOOD } else { BAD }, false);
-                    ui.label(bold(&e.remote, 15.5));
-                    ui.label(mono(e.tool.as_deref().unwrap_or(&e.op), 13.0).color(ACCENT));
-                    kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
+                    ui.label(RichText::new(format!("第 {}/{} 页 · 共 {total} 条", self.audit_page + 1, pages)).size(12.5).color(MUTED));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(RichText::new(files::ago(e.ts)).size(12.0).color(DIM));
-                        ui.label(mono(format!("{} ms", e.ms), 11.5).color(DIM));
+                        ui.add_enabled_ui(self.audit_page + 1 < pages, |ui| {
+                            if kit::btn_ghost(ui, "下一页").clicked() {
+                                self.audit_page += 1;
+                                self.audit_sel = None;
+                            }
+                        });
+                        ui.add_enabled_ui(self.audit_page > 0, |ui| {
+                            if kit::btn_ghost(ui, "上一页").clicked() {
+                                self.audit_page -= 1;
+                                self.audit_sel = None;
+                            }
+                        });
                     });
                 });
-                if let Some(err) = &e.error {
-                    ui.add(egui::Label::new(RichText::new(err).size(12.5).color(WARN)).truncate());
+            });
+            ui.allocate_ui_with_layout(vec2(right_w, h), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_max_width(right_w);
+                match &detail {
+                    None => {
+                        kit::card(ui, |ui| {
+                            ui.label(RichText::new("选一条看详细指令、完整参数和返回内容").color(MUTED));
+                        });
+                    }
+                    Some(e) => audit_detail(ui, e, h),
                 }
             });
+        });
+        if let Some(i) = picked {
+            self.audit_sel = Some(i);
         }
     }
 
@@ -1366,6 +1452,56 @@ fn memory_host_card(ui: &mut egui::Ui, h: &files::MemHost) {
                 ui.label(RichText::new(n).size(13.0).color(MUTED));
             }
         }
+    });
+}
+
+fn audit_row(ui: &mut egui::Ui, idx: usize, e: &files::AuditEntry, selected: bool, picked: &mut Option<usize>) {
+    kit::card(ui, |ui| {
+        ui.horizontal(|ui| {
+            kit::status_dot(ui, if e.ok { GOOD } else { BAD }, false);
+            ui.label(bold(&e.remote, 14.5));
+            ui.label(mono(e.tool.as_deref().unwrap_or(&e.op), 12.5).color(ACCENT));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if kit::btn_ghost(ui, if selected { "详情 ▸" } else { "详情" }).clicked() {
+                    *picked = Some(idx);
+                }
+                ui.label(RichText::new(files::ago(e.started / 1000)).size(12.0).color(DIM));
+                ui.label(mono(format!("{} ms", e.ms()), 11.5).color(DIM));
+                kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
+            });
+        });
+    });
+}
+
+fn audit_detail(ui: &mut egui::Ui, e: &files::AuditEntry, h: f32) {
+    egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, BORDER)).corner_radius(12.0).inner_margin(Margin::symmetric(14, 14)).show(ui, |ui| {
+        ui.set_height(h - 28.0);
+        egui::ScrollArea::vertical().id_salt("auditdetail").auto_shrink([false, false]).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(bold(&e.remote, 17.0));
+                ui.label(mono(e.tool.as_deref().unwrap_or(&e.op), 14.0).color(ACCENT));
+                kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
+            });
+            ui.add_space(4.0);
+            ui.label(mono(format!("开始  {}", files::when(e.started)), 12.5).color(MUTED));
+            ui.label(mono(format!("结束  {}  ({} ms)", files::when(e.ended), e.ms()), 12.5).color(MUTED));
+            if let Some(err) = &e.error {
+                ui.add_space(6.0);
+                ui.label(bold("错误", 13.5).color(BAD));
+                ui.add(egui::Label::new(RichText::new(err).color(WARN)).wrap());
+            }
+            if let Some(args) = &e.args {
+                ui.add_space(6.0);
+                ui.label(bold("参数", 13.5));
+                let text = serde_json::to_string_pretty(args).unwrap_or_default();
+                ui.add(egui::Label::new(mono(&text, 12.0).color(Color32::from_rgb(180, 196, 214))).selectable(true));
+            }
+            if let Some(resp) = &e.response {
+                ui.add_space(6.0);
+                ui.label(bold("返回内容", 13.5));
+                ui.add(egui::Label::new(mono(resp, 12.0).color(Color32::from_rgb(180, 196, 214))).selectable(true));
+            }
+        });
     });
 }
 

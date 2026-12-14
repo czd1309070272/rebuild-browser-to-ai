@@ -14,27 +14,43 @@ use std::io::Write;
 /// controller does not grow this file without bound.
 const KEEP_LINES: usize = 20_000;
 const MAX_BYTES: u64 = 8 * 1024 * 1024;
+/// A command's response is kept for the audit record (it already crossed back to this computer
+/// over the wire; nothing new is exposed by keeping it), but capped so one large page read does
+/// not blow up the log.
+const MAX_RESPONSE_CHARS: usize = 4000;
 
 fn file() -> std::path::PathBuf {
     crate::home::root().join("audit.jsonl")
 }
 
-fn now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+/// unix milliseconds: fine enough to tell two calls apart and to time short ones.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
-/// One call to another computer and its outcome. Never fails the caller: a logging problem must
-/// not break the command it is auditing.
-pub fn log(remote: &str, op: &str, tool: Option<&str>, args: Option<&Value>, result: &Result<Value>, elapsed: std::time::Duration) {
-    let (ok, error) = match result {
-        Ok(v) if v["ok"].as_bool() == Some(true) => (true, Value::Null),
-        Ok(v) => (false, json!(v["text"].as_str().unwrap_or("failed"))),
-        Err(e) => (false, json!(e.to_string())),
+fn capped(s: &str) -> String {
+    if s.chars().count() <= MAX_RESPONSE_CHARS {
+        return s.to_string();
+    }
+    let head: String = s.chars().take(MAX_RESPONSE_CHARS).collect();
+    format!("{head}… ({} chars in all, truncated for the audit log)", s.chars().count())
+}
+
+/// One call to another computer and its outcome, with when it started and ended. Never fails the
+/// caller: a logging problem must not break the command it is auditing.
+pub fn log(remote: &str, op: &str, tool: Option<&str>, args: Option<&Value>, result: &Result<Value>, started: u64, ended: u64) {
+    let (ok, response, error) = match result {
+        Ok(v) => {
+            let ok = v["ok"].as_bool() == Some(true);
+            let text = v["text"].as_str().map(capped);
+            (ok, text, if ok { Value::Null } else { json!(v["text"].as_str().unwrap_or("failed")) })
+        }
+        Err(e) => (false, None, json!(e.to_string())),
     };
     let line = json!({
-        "ts": now(), "remote": remote, "op": op, "tool": tool,
+        "started": started, "ended": ended, "remote": remote, "op": op, "tool": tool,
         "args": args.map(|a| crate::evidence::redact(a, "")),
-        "ok": ok, "error": error, "ms": elapsed.as_millis() as u64,
+        "response": response, "ok": ok, "error": error,
     });
     append(&line);
 }

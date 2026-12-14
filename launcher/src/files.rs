@@ -198,14 +198,27 @@ pub fn log_label(p: &Path) -> String {
 
 // ---- audit (commands this computer sent to others) ----
 
+#[derive(Clone)]
 pub struct AuditEntry {
-    pub ts: u64,
+    /// unix ms
+    pub started: u64,
+    /// unix ms
+    pub ended: u64,
     pub remote: String,
     pub op: String,
     pub tool: Option<String>,
+    /// the command's own arguments (already redacted of typed text), for the detail view
+    pub args: Option<Value>,
+    /// what the command returned (already capped in size), for the detail view
+    pub response: Option<String>,
     pub ok: bool,
     pub error: Option<String>,
-    pub ms: u64,
+}
+
+impl AuditEntry {
+    pub fn ms(&self) -> u64 {
+        self.ended.saturating_sub(self.started)
+    }
 }
 
 pub fn audit_file() -> PathBuf {
@@ -213,26 +226,51 @@ pub fn audit_file() -> PathBuf {
 }
 
 /// This computer's own record of commands it sent to other computers (see `crate::audit` in the
-/// main crate), newest first. Independent of any evidence trail: it says what *this* computer
-/// asked for, not what happened on the other side.
-pub fn audit_entries(limit: usize) -> Vec<AuditEntry> {
+/// main crate), newest first; `remote` narrows it to one machine. Independent of any evidence
+/// trail: it says what *this* computer asked for, not what happened on the other side. The whole
+/// file is read every time (it is capped at a few MB by the writer), so paging through it is done
+/// here in memory rather than by re-reading a slice of the file.
+pub fn audit_all(remote: Option<&str>) -> Vec<AuditEntry> {
     let text = std::fs::read_to_string(audit_file()).unwrap_or_default();
     let mut out: Vec<AuditEntry> = text
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .map(|v| AuditEntry {
-            ts: v["ts"].as_u64().unwrap_or(0),
+            started: v["started"].as_u64().unwrap_or(0),
+            ended: v["ended"].as_u64().unwrap_or(0),
             remote: v["remote"].as_str().unwrap_or("").to_string(),
             op: v["op"].as_str().unwrap_or("").to_string(),
             tool: v["tool"].as_str().map(str::to_string),
+            args: v.get("args").filter(|a| !a.is_null()).cloned(),
+            response: v["response"].as_str().map(str::to_string),
             ok: v["ok"].as_bool().unwrap_or(false),
             error: v["error"].as_str().map(str::to_string),
-            ms: v["ms"].as_u64().unwrap_or(0),
         })
+        .filter(|e| remote.is_none_or(|r| e.remote == r))
         .collect();
     out.reverse();
-    out.truncate(limit);
     out
+}
+
+/// "2026-03-05 14:08:21 UTC" - no timezone conversion, so this needs no extra dependency; the
+/// label says plainly that it is not local time.
+pub fn when(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86400);
+    let rem = secs.rem_euclid(86400);
+    let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // civil_from_days (Howard Hinnant): proleptic Gregorian calendar from a day count since the epoch
+    let z = days + 719468;
+    let era = if z >= 0 { z } else { z - 146096 } / 146097;
+    let doe = z - era * 146097; // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = doy - (153 * mp + 2) / 5 + 1; // [1, 31]
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
 }
 
 // ---- site memory (`remember`/`recall`) ----
