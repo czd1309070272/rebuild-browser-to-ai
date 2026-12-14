@@ -144,6 +144,17 @@ impl<'a> Ctx<'a> {
                     }
                 }
             };
+            if name == "title" && self.n.parent_index[n] >= 0
+                && self.name(self.n.parent_index[n] as usize).eq_ignore_ascii_case("svg")
+            {
+                let child = self.first_child[n];
+                if child >= 0 && self.n.node_type[child as usize] == 3 {
+                    let title = self.s(self.n.node_value[child as usize]).trim();
+                    if !title.is_empty() {
+                        return vec![clip(title, 60)];
+                    }
+                }
+            }
             match name.as_str() {
                 "use" => {
                     if let Some(h) = self.attr(n, "href").or_else(|| self.attr(n, "xlink:href")) {

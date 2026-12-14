@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Delegated controls</title>
+<style>td,li,span[onclick],button {padding:6px} svg{width:20px;height:20px}</style>
+<output id="result">Waiting</output>
+<ul onclick="result.textContent='Size '+event.target.textContent">
+ <li class="is-selected">Five</li><li>Ten</li><li>Twenty</li>
+</ul>
+<div onclick="void 0"><span onclick="result.textContent='Alpha chosen'">Alpha</span>
+ <span onclick="result.textContent='Beta chosen'">Beta</span></div>
+<div onclick="void 0"><div>Camera</div><div>Blue</div></div>
+<table class="date-table" onclick="result.textContent='Day '+event.target.textContent">
+ <tbody><tr><td class="disabled">14</td><td><span>15</span></td><td class="selected">16</td></tr></tbody>
+</table>
+<table><tr><td>Static A</td><td>Static B</td></tr></table>
+<div role="grid"><div role="row"><div role="gridcell" tabindex="0" aria-selected="true">Seat B</div></div></div>
+<button onclick="result.textContent='Forward'"><svg><title>Next page</title></svg></button>
+<button><i class="icon-download"></i></button>
+<button role="switch" data-state="off" onclick="this.dataset.state=this.dataset.state==='on'?'off':'on'">Alerts</button>
+<div role="checkbox" class="is-checked" aria-checked="false">Override</div>
+<div role="checkbox" class="is-indeterminate">Partial</div>
+<div role="option" class="is-disabled is-selected">Locked</div>
+<div role="option" aria-selected="false" class="is-selected">Old selection</div>
+<table class="date-table" onclick="void 0"><tbody id="report"></tbody></table>
+<script>document.getElementById('report').innerHTML = '<tr><td>Report</td></tr>'.repeat(80)</script>

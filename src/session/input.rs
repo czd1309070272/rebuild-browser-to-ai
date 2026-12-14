@@ -390,11 +390,8 @@ impl Session {
         let state = self
             .call_on(
                 bid,
-                "function(){const c=this.control||(this.tagName==='INPUT'?this:null)||\
-                 (this.getAttribute('aria-checked')===null?this.querySelector('input[type=checkbox],input[type=radio]'):null);\
-                 if(c&&(c.type==='checkbox'||c.type==='radio'))return c.checked;\
-                 return this.getAttribute('aria-checked')==='true'}",
-                json!([]),
+                include_str!("checked.js"),
+                json!([{"value":true}]),
             )
             .await?;
         if state.as_bool() != Some(on) {

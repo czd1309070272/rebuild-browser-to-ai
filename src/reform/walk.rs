@@ -292,12 +292,12 @@ impl<'a> Ctx<'a> {
                             label = format!("{label} {l}");
                         }
                     }
-                    let icon = label.trim().is_empty() && self.vision;
+                    let icon = label.trim().is_empty();
                     if icon {
                         label = format!("icon only{}", self.icon_hint(i));
                     }
                     let id = self.add_element(i, "button", &label);
-                    if icon {
+                    if icon && self.vision {
                         self.set_note(id, i);
                     }
                     // what a person sees on it: selected tab, pressed toggle, open menu, current step, disabled
@@ -393,8 +393,21 @@ impl<'a> Ctx<'a> {
             }
             // generic clickable (div/span with handler or ARIA role)
             let role = self.attr(i, "role").unwrap_or("");
+            // Preserve the real children when the handler lives on the list.
+            if self.choice_list(i, name, role) {
+                let saved = self.choice_parent.replace(i);
+                self.walk_children(i);
+                self.choice_parent = saved;
+                return;
+            }
+            let delegated = self.choice_parent.is_some_and(|p| self.n.parent_index[i] == p as i64);
+            let cell = (role == "gridcell" && (self.clickable[i] || self.attr(i, "aria-selected").is_some()
+                || self.attr(i, "tabindex").is_some())) || (self.calendar && name == "td");
+            if cell && self.emit_cell(i) {
+                return;
+            }
             // items of a component-library list mark selection without a role
-            let role = if role.is_empty() && (self.attr(i, "aria-selected").is_some() || self.class_part(i, "option")) {
+            let role = if role.is_empty() && (delegated || self.attr(i, "aria-selected").is_some() || self.class_part(i, "option")) {
                 "option"
             } else {
                 role
@@ -465,7 +478,9 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
-            if self.clickable[i] || aria_btn {
+            if (self.clickable[i] || aria_btn) && !cell && !matches!(name, "table" | "tbody" | "thead" | "tfoot")
+                && !(self.calendar && name == "tr")
+            {
                 if let Some(label) = self.label_of(i, MAX_CLICK_LABEL, true) {
                     if !label.is_empty() && !matches!(name, "body" | "html") {
                         let label = if !label.chars().any(char::is_alphanumeric) {
@@ -495,17 +510,21 @@ impl<'a> Ctx<'a> {
                         }
                         return;
                     }
-                }
-                // a small clickable with no words at all (an icon): visible only as a picture
-                if self.vision && self.hints < HINTS_MAX && !matches!(name, "body" | "html" | "a") && !self.has_text(i) && self.label_of(i, MAX_CLICK_LABEL, true).is_none_or(|l| l.trim().is_empty()) {
-                    if let Some(b) = self.bounds(i).filter(|b| b.len() >= 4 && (10.0..=ICON_MAX).contains(&b[2]) && (10.0..=ICON_MAX).contains(&b[3])) {
-                        let _ = b;
-                        self.hints += 1;
-                        let label = format!("icon only{}", self.icon_hint(i));
-                        let id = self.add_element(i, "click", &label);
-                        self.set_note(id, i);
-                        self.put(&format!(" [{id} click: {label}] "));
-                        return;
+                    // None from label_of means nested controls or long text. Only an empty
+                    // label can be an icon. Text mode requires a hint from the markup.
+                    if self.hints < HINTS_MAX && !matches!(name, "body" | "html" | "a")
+                        && !self.has_text(i) && self.bounds(i).is_some_and(|b| b.len() >= 4
+                            && (10.0..=ICON_MAX).contains(&b[2]) && (10.0..=ICON_MAX).contains(&b[3]))
+                    {
+                        let hint = self.icon_hint(i);
+                        if self.vision || !hint.is_empty() {
+                            self.hints += 1;
+                            let label = format!("icon only{hint}");
+                            let id = self.add_element(i, "click", &label);
+                            if self.vision { self.set_note(id, i); }
+                            self.put(&format!(" [{id} click: {label}] "));
+                            return;
+                        }
                     }
                 }
             }
@@ -545,12 +564,15 @@ impl<'a> Ctx<'a> {
             "table" => {
                 // a nested table resets row mode for its own rows
                 let saved = std::mem::replace(&mut self.in_row, 0);
+                let outer_calendar = self.calendar;
+                self.calendar = self.delegated_calendar(i);
                 self.flush();
                 let id = self.add_element(i, "table", "");
                 self.put(&format!("[{id} table: read its rows and columns with extract]"));
                 self.flush();
                 self.walk_children(i);
                 self.flush();
+                self.calendar = outer_calendar;
                 self.in_row = saved;
             }
             "br" => self.flush(),

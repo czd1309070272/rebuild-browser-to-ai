@@ -353,7 +353,7 @@ impl<'a> Ctx<'a> {
         let a = |k: &str| self.attr(i, k).unwrap_or("");
         let (kind, shown): (&'static str, &str) = match role {
             "checkbox" | "switch" | "radio" | "menuitemcheckbox" | "menuitemradio" => {
-                match a("aria-checked") {
+                match self.choice_state(i, "aria-checked") {
                     "true" => st += " checked",
                     "mixed" => st += " mixed",
                     _ => {}
@@ -365,7 +365,7 @@ impl<'a> Ctx<'a> {
                 ("combobox", "combobox")
             }
             "option" => {
-                if a("aria-selected") == "true" || a("aria-checked") == "true" || (a("aria-selected").is_empty() && self.class_part(i, "selected")) {
+                if self.choice_state(i, "aria-selected") == "true" {
                     st += " (selected)"
                 }
                 ("option", "option")
@@ -387,6 +387,9 @@ impl<'a> Ctx<'a> {
             }
         }
         extras += &self.field_extras_flags(i);
+        if self.attr(i, "aria-disabled").is_none() && self.attr(i, "disabled").is_none() && self.state_class(i, "disabled") {
+            extras += " disabled";
+        }
         if role == "combobox" {
             if let Some(c) = self.hidden_combobox(i) {
                 for f in self.field_extras_flags(c).split_whitespace() {

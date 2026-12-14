@@ -8,6 +8,7 @@ use std::collections::HashMap;
 mod snapshot;
 mod tree;
 mod widgets;
+mod choices;
 mod lines;
 mod labels;
 mod ads;
@@ -185,6 +186,8 @@ struct Ctx<'a> {
     view: Vec<Line>,
     node_now: usize,
     /// >0 while inside a table row
+    choice_parent: Option<usize>,
+    calendar: bool,
     in_row: usize,
     /// >0 while inside a rich-text editor: its content is text being edited, not controls
     in_editable: usize,
@@ -267,6 +270,8 @@ impl<'a> Ctx<'a> {
             lines: Vec::new(),
             view: Vec::new(),
             node_now: 0,
+            choice_parent: None,
+            calendar: false,
             in_row: 0,
             in_editable: 0,
             ad_roots: Default::default(),

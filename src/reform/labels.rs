@@ -122,7 +122,7 @@ impl<'a> Ctx<'a> {
                 if is_skipped(name) || self.hidden_subtree(i) {
                     return true;
                 }
-                if strict && (is_interactive_tag(name) || self.is_item(i) || self.has_control_role(i) || self.is_editable(i)) {
+                if strict && (self.clickable[i] || is_interactive_tag(name) || self.is_item(i) || self.has_control_role(i) || self.is_editable(i)) {
                     return false;
                 }
                 if name.eq_ignore_ascii_case("img") {

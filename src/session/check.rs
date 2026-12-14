@@ -4,7 +4,7 @@
 use super::*;
 
 /// Run on an element: its text, value, state. Passwords report only that there is one.
-const PROBE_JS: &str = r#"function(){
+const PROBE_JS: &str = concat!(r#"function(){
   const el=this, tag=el.tagName.toLowerCase(), type=(el.type||'').toLowerCase();
   const norm=s=>(s||'').replace(/\s+/g,' ').trim();
   const cs=getComputedStyle(el), r=el.getBoundingClientRect();
@@ -13,9 +13,7 @@ const PROBE_JS: &str = r#"function(){
   else if(el.isContentEditable) value=el.innerText;
   if(tag==='select') shown=Array.from(el.selectedOptions).map(o=>norm(o.text)).join(' | ');
   if(type==='password') value='\u0000password:'+value.length;
-  let checked=null;
-  if(tag==='input'&&(type==='checkbox'||type==='radio')) checked=el.checked;
-  else if(el.hasAttribute('aria-checked')) checked=el.getAttribute('aria-checked')==='true';
+  const checked=("#, include_str!("checked.js"), r#").call(el);
   let text=norm(el.innerText||el.textContent);
   if(!text) text=norm(el.getAttribute('aria-label')||el.title||'');
   let valid=null, message='';
@@ -24,7 +22,7 @@ const PROBE_JS: &str = r#"function(){
     visible:el.isConnected&&r.width>0&&r.height>0&&cs.visibility!=='hidden'&&cs.display!=='none'&&parseFloat(cs.opacity)>0,
     enabled:!(el.matches(':disabled')||el.getAttribute('aria-disabled')==='true'),
     focused:document.activeElement===el};
-}"#;
+}"#);
 
 /// Run on an element: everything that decides whether a click reaches it.
 const DIAG_JS: &str = r#"function(){
