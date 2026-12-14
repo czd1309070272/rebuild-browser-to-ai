@@ -111,23 +111,12 @@ impl<'a> Ctx<'a> {
 
     pub(super) fn add_element(&mut self, i: usize, kind: &'static str, label: &str) -> u32 {
         let backend = self.n.backend_node_id[i];
-        let id = match self.prior_ids.get(&backend) {
-            Some(&old) if !self.used_ids.contains(&old) => old,
-            _ => {
-                // the page made this element again: it keeps the id of the one it replaced
-                let again = (!label.is_empty())
-                    .then(|| self.recreated.iter().position(|(id, k, l)| *k == kind && l == label && !self.used_ids.contains(id)))
-                    .flatten();
-                match again {
-                    Some(p) => self.recreated[p].0,
-                    None => {
-                        self.next_id += 1;
-                        self.next_id - 1
-                    }
-                }
-            }
-        };
-        self.used_ids.insert(id);
+        let id = self.prior_ids.remove(&backend)
+            .or_else(|| self.recreated.get_mut(kind)?.get_mut(label)?.pop())
+            .unwrap_or_else(|| {
+                self.next_id += 1;
+                self.next_id - 1
+            });
         self.els_in_line += 1;
         self.elements.push(Element {
             id,

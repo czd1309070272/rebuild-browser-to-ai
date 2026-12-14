@@ -87,31 +87,47 @@ impl Session {
     }
 
     pub(super) async fn call_on(&self, backend: i64, func: &str, args: Value) -> Result<Value> {
+        let mut v = self.call_result(backend, func, args, true).await?;
+        Ok(v.get_mut("value").map(Value::take).unwrap_or_default())
+    }
+
+    async fn call_result(&self, backend: i64, func: &str, args: Value, by_value: bool) -> Result<Value> {
         let oid = self.object_id(backend).await?;
         let r = self
             .cdp()
             .send(
                 "Runtime.callFunctionOn",
                 json!({"objectId": oid, "functionDeclaration": func, "arguments": args,
-                       "returnByValue": true}),
+                       "returnByValue": by_value}),
                 self.s(),
             )
             .await?;
-        let v: Value = serde_json::from_str(r.get())?;
+        let mut v: Value = serde_json::from_str(r.get())?;
         if let Some(ex) = v.get("exceptionDetails") {
             bail!("script error: {}", ex["text"].as_str().unwrap_or("exception"));
         }
-        Ok(v["result"]["value"].clone())
+        Ok(v["result"].take())
     }
 
-    pub async fn click(&mut self, id: u32) -> Result<()> {
+    pub async fn click(&mut self, id: u32) -> Result<Option<String>> {
         let bid = self.backend(id)?;
         let mut ev = self.cdp().subscribe();
         self.do_click(bid).await?;
         // a checkbox, radio or switch toggles; it does not navigate
-        let grace = if self.elements.iter().any(|e| e.id == id && e.kind == "toggle") { 40 } else { 100 };
-        self.after_action_grace(&mut ev, grace).await;
-        Ok(())
+        let toggle = self.elements.iter().any(|e| e.id == id && e.kind == "toggle");
+        self.after_action_grace(&mut ev, if toggle { 40 } else { 100 }).await;
+        if toggle {
+            // Inspect only the original node. A re-render may already have removed it.
+            let state = self.call_on(bid, include_str!("checked.js"), json!([{"value":true},{"value":true}])).await;
+            let status = match state.as_ref().ok() {
+                Some(Value::Bool(true)) => "checked",
+                Some(Value::Bool(false)) => "unchecked",
+                Some(Value::String(v)) if v == "mixed" => "mixed",
+                _ => "state unavailable",
+            };
+            return Ok(Some(format!("toggle {id}: {status}")));
+        }
+        Ok(None)
     }
 
     /// Click at a point of the page for things that have no element id (a canvas, a map, a drawn
@@ -193,10 +209,10 @@ impl Session {
         Some(((q[0] + q[2] + q[4] + q[6]) / 4.0, (q[1] + q[3] + q[5] + q[7]) / 4.0))
     }
 
-    pub async fn type_text(&mut self, id: u32, text: &str, submit: bool) -> Result<()> {
+    pub async fn type_text(&mut self, id: u32, text: &str, submit: bool) -> Result<Option<String>> {
         let bid = self.backend(id)?;
         let mut ev = self.cdp().subscribe();
-        self.do_type(id, bid, text).await?;
+        let note = self.do_type(id, bid, text, !submit).await?;
         if submit {
             for ty in ["keyDown", "keyUp"] {
                 self.cdp()
@@ -211,7 +227,7 @@ impl Session {
         }
         // Enter may submit a form; plain typing cannot navigate
         self.after_action_grace(&mut ev, if submit { 100 } else { 30 }).await;
-        Ok(())
+        Ok(note)
     }
 
     /// Press a key or a chord ("Enter", "ArrowDown", "Control+a", "Shift+Tab") on the element with
@@ -255,7 +271,7 @@ impl Session {
     /// Put text into a field: text inputs, textareas and rich editors get real text input (so
     /// page scripts see typing); date / time / colour / range pickers get their value set the way
     /// a picker would, since they take no typed text.
-    pub(super) async fn do_type(&self, id: u32, bid: i64, text: &str) -> Result<()> {
+    async fn do_type(&self, id: u32, bid: i64, text: &str, watch: bool) -> Result<Option<String>> {
         let how = self.call_on(bid, PREPARE_JS, json!([])).await?;
         match how.as_str().unwrap_or("text") {
             "file" => bail!("element {id} is a file input: use upload with a file path"),
@@ -276,7 +292,7 @@ impl Session {
                         .unwrap_or("its own format");
                     bail!("element {id} rejected {text:?}; it takes {fmt}");
                 }
-                return Ok(());
+                return Ok(None);
             }
             _ => {}
         }
@@ -285,7 +301,27 @@ impl Session {
             .await
             .map_err(|e| anyhow!("cannot focus element {id}: {e}"))?;
         // select existing content (inputs, textareas, editable regions) so the text replaces it
-        self.call_on(bid, SELECT_ALL_JS, json!([])).await?;
+        let selected = self.call_result(bid, include_str!("select_all.js"), json!([{"value":watch}]), false).await?;
+        let inserted = self.insert_text(text).await;
+        let Some(handle) = selected["objectId"].as_str() else {
+            return inserted.map(|_| None);
+        };
+        // Search debounce can outlast the normal quiet window. Arm before typing so that
+        // synchronous updates count too. Bound the wait even on a throttled background tab.
+        let updated = if inserted.is_ok() {
+            let args = json!({"promiseObjectId":handle, "returnByValue":true});
+            match timeout(Duration::from_millis(750), self.cdp().send("Runtime.awaitPromise", args, self.s())).await {
+                Ok(Ok(raw)) => serde_json::from_str::<Value>(raw.get()).is_ok_and(|v| v["result"]["value"] == true),
+                _ => false,
+            }
+        } else { false };
+        let _ = self.cdp().send("Runtime.releaseObject", json!({"objectId":handle}), self.s()).await;
+        inserted?;
+        let status = if updated { "result area changed" } else { "no result update observed; results may still change" };
+        Ok(Some(format!("field {id}: {status}")))
+    }
+
+    async fn insert_text(&self, text: &str) -> Result<()> {
         if text.is_empty() {
             for ty in ["keyDown", "keyUp"] {
                 self.cdp()
@@ -406,8 +442,9 @@ impl Session {
     pub async fn fill(&mut self, fields: &[(u32, Value)]) -> Result<Vec<String>> {
         let mut ev = self.cdp().subscribe();
         let mut errors = Vec::new();
-        for (id, v) in fields {
-            if let Err(e) = self.fill_one(*id, v).await {
+        // Only the final field waits for suggestions, bounding debounce cost per batch.
+        for (index, (id, v)) in fields.iter().enumerate() {
+            if let Err(e) = self.fill_one(*id, v, index + 1 == fields.len()).await {
                 errors.push(format!("{id}: {e}"));
             }
         }
@@ -525,7 +562,7 @@ const c=this.matches('[role=combobox]')?this:this.querySelector('[role=combobox]
         }
     }
 
-    pub(super) async fn fill_one(&self, id: u32, v: &Value) -> Result<()> {
+    async fn fill_one(&self, id: u32, v: &Value, watch: bool) -> Result<()> {
         let bid = self.backend(id)?;
         let kind = self.elements.iter().find(|e| e.id == id).map(|e| e.kind).unwrap_or("");
         let text = match v {
@@ -571,7 +608,7 @@ const c=this.matches('[role=combobox]')?this:this.querySelector('[role=combobox]
                     };
                     self.do_upload(id, bid, &paths).await
                 } else {
-                    self.do_type(id, bid, &text).await
+                    self.do_type(id, bid, &text, watch).await.map(|_| ())
                 }
             }
         }

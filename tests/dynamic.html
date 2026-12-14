@@ -1,0 +1,28 @@
+<!doctype html><meta charset="utf-8"><title>Dynamic controls</title>
+<input name="plain" placeholder="Title">
+<input name="filter" role="combobox" aria-controls="matches" autocomplete="off">
+<div id="matches" role="listbox">Previous results</div>
+<ul><li id="noise">unrelated list</li></ul>
+<div><input placeholder="Pick owner" readonly><input name="owner" placeholder="Pick owner"></div>
+<ul id="people"><li>All people</li></ul>
+<button onclick="panel.hidden=!panel.hidden">Toggle panel</button>
+<div id="panel"><button onclick="this.textContent='Activated'">Panel action</button></div>
+<button role="switch" aria-checked="false" onclick="this.setAttribute('aria-checked',this.getAttribute('aria-checked')!=='true')">News</button>
+<script>
+const panel = document.getElementById('panel');
+const results = document.getElementById('matches');
+document.querySelector('[name=filter]').oninput = e => {
+  const query = e.target.value;
+  setTimeout(() => document.getElementById('noise').textContent += '.', 60);
+  if (query === 'idle') return;
+  const show = () => results.textContent = query ? 'Found ' + query : 'Filter reset';
+  if (query === 'instant') show();
+  else setTimeout(show, 410);
+};
+document.querySelector('[name=owner]').oninput = e => {
+  setTimeout(() => document.querySelector('#people li').textContent = 'Owner ' + e.target.value, 350);
+};
+</script>
+<div id="rows"><button>Repeated</button><button>Repeated</button></div>
+<button onclick="const rows=document.getElementById('rows'); rows.replaceChildren(...[...rows.children].map(n=>n.cloneNode(true)))">Rebuild rows</button>
+<button onclick="const rows=document.getElementById('rows'); rows.firstElementChild.replaceWith(rows.firstElementChild.cloneNode(true))">Replace first row</button>

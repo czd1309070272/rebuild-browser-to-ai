@@ -26,12 +26,6 @@ if(this.tagName==='TEXTAREA'||this.isContentEditable||['textbox','searchbox','co
 if(this.querySelector('[contenteditable=\"\"],[contenteditable=true],textarea,input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]):not([type=hidden])'))return 'text';\
 return 'notext'}";
 
-/// Select a field's whole content so typing replaces it (inputs, textareas, editable regions).
-pub(super) const SELECT_ALL_JS: &str = "function(){if(this.select){try{this.select();return}catch(e){}}\
-const ed=this.isContentEditable?this:this.querySelector('[contenteditable=\"\"],[contenteditable=true]');\
-if(ed){ed.focus();const r=document.createRange();r.selectNodeContents(ed);\
-const s=getSelection();s.removeAllRanges();s.addRange(r)}}";
-
 /// Set a value through the native setter (frameworks see it) and fire input + change.
 pub(super) const SET_VALUE_JS: &str = "function(v){const d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');\
 d.set.call(this,v);this.dispatchEvent(new Event('input',{bubbles:true}));\

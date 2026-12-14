@@ -677,7 +677,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             if let Ok(d) = s.diagnose(id).await {
                 click_note = if crate::dev::enabled() { dev::click_problem(&d) } else { dev::covered_note(&d) };
             }
-            s.click(id).await?
+            fill_note = s.click(id).await?;
         }
         "click_at" => {
             if !crate::vision::enabled() {
@@ -686,7 +686,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             let num = |k: &str| args[k].as_f64().ok_or_else(|| anyhow!("missing number `{k}`"));
             s.click_at(num("x")?, num("y")?, args["id"].as_u64().map(|v| v as u32)).await?;
         }
-        "type" => s.type_text(uint("id")?, &string("text")?, args["submit"].as_bool().unwrap_or(false)).await?,
+        "type" => fill_note = s.type_text(uint("id")?, &string("text")?, args["submit"].as_bool().unwrap_or(false)).await?,
         "select" => s.select(uint("id")?, &string("value")?).await?,
         "upload" => {
             let paths: Vec<String> = args["paths"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect()).unwrap_or_default();

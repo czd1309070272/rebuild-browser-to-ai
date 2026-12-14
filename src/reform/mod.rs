@@ -76,6 +76,9 @@ pub struct Reformed {
     pub elements: Vec<Element>,
     /// the next element number that has not been handed out on this page
     pub next_id: u32,
+    /// Number reservations only. Hidden controls never enter the actionable element list.
+    #[serde(skip)]
+    dormant: Vec<(i64, u32)>,
     pub node_count: usize,
 }
 
@@ -107,6 +110,7 @@ impl Reformed {
             has_password: false,
             elements: Vec::new(),
             next_id,
+            dormant: Vec::new(),
             node_count: elements_on_page,
         }
     }
@@ -140,11 +144,14 @@ pub struct IdMemory {
     all: Vec<(i64, u32, &'static str, String)>,
 }
 
+// Each previous id belongs either to a surviving node or to one replacement queue.
+type Replacements = HashMap<&'static str, HashMap<String, Vec<u32>>>;
+
 impl IdMemory {
     pub fn of(p: &Reformed) -> Self {
         Self {
             url: p.url.clone(),
-            by_node: p.elements.iter().map(|e| (e.backend_node_id, e.id)).collect(),
+            by_node: p.elements.iter().map(|e| (e.backend_node_id, e.id)).chain(p.dormant.iter().copied()).collect(),
             next: p.next_id,
             all: p.elements.iter().map(|e| (e.backend_node_id, e.id, e.kind, e.label.clone())).collect(),
         }
@@ -154,7 +161,7 @@ impl IdMemory {
     /// every change): for a kind and label whose every earlier element is gone, the new ones with
     /// that kind and label take the old ids in order. Where some of that kind and label are still
     /// there (one row of a list was deleted) nothing is guessed.
-    fn recreated(&self, present: &std::collections::HashSet<i64>) -> Vec<(u32, &'static str, String)> {
+    fn recreated(&self, present: &std::collections::HashSet<i64>) -> Replacements {
         let mut groups: HashMap<(&'static str, &str), (usize, usize)> = HashMap::new();
         for (node, _, kind, label) in &self.all {
             let g = groups.entry((kind, label.as_str())).or_default();
@@ -163,11 +170,15 @@ impl IdMemory {
                 g.1 += 1;
             }
         }
-        self.all
-            .iter()
-            .filter(|(node, _, kind, label)| !label.is_empty() && !present.contains(node) && groups.get(&(*kind, label.as_str())).is_some_and(|g| g.0 == g.1))
-            .map(|(_, id, kind, label)| (*id, *kind, label.clone()))
-            .collect()
+        // Reverse once so matching controls can pop ids in document order, without
+        // scanning all already matched rows again for every control in a rebuilt list.
+        let mut queues = Replacements::new();
+        for (_, id, kind, label) in self.all.iter().rev() {
+            if !label.is_empty() && groups.get(&(*kind, label.as_str())).is_some_and(|g| g.0 == g.1) {
+                queues.entry(kind).or_default().entry(label.clone()).or_default().push(*id);
+            }
+        }
+        queues
     }
 }
 
@@ -232,8 +243,7 @@ struct Ctx<'a> {
     /// ids the same page gave its elements last time (backend node -> id), and the ones given now
     prior_ids: HashMap<i64, u32>,
     /// ids of elements that were re-created under the same kind and label (see IdMemory::recreated)
-    recreated: Vec<(u32, &'static str, String)>,
-    used_ids: std::collections::HashSet<u32>,
+    recreated: Replacements,
     next_id: u32,
     /// element id attribute -> node
     ids: HashMap<&'a str, usize>,
@@ -247,9 +257,14 @@ struct Ctx<'a> {
 
 impl<'a> Ctx<'a> {
     pub(super) fn new(snap: &'a Snapshot, doc: &'a Doc, vision: bool, prior: Option<IdMemory>) -> Self {
-        let present: std::collections::HashSet<i64> = doc.nodes.backend_node_id.iter().copied().collect();
-        let recreated = prior.as_ref().map(|m| m.recreated(&present)).unwrap_or_default();
-        let (prior_ids, next_id) = prior.map_or((HashMap::new(), 1), |m| (m.by_node, m.next.max(1)));
+        let (prior_ids, next_id, recreated) = if let Some(mut memory) = prior {
+            let present: std::collections::HashSet<i64> = doc.nodes.backend_node_id.iter().copied().collect();
+            let recreated = memory.recreated(&present);
+            memory.by_node.retain(|node, _| present.contains(node));
+            (memory.by_node, memory.next.max(1), recreated)
+        } else {
+            (HashMap::new(), 1, Replacements::new())
+        };
         let t = Tree::new(snap, doc);
         let n = t.n;
         let len = n.node_type.len();
@@ -309,7 +324,6 @@ impl<'a> Ctx<'a> {
             elements: Vec::new(),
             prior_ids,
             recreated,
-            used_ids: Default::default(),
             next_id,
             ids: HashMap::new(),
             label_of_control: HashMap::new(),
@@ -355,6 +369,9 @@ impl<'a> Ctx<'a> {
             has_password: self.has_password,
             elements: self.elements,
             next_id: self.next_id,
+            // A dropdown or dialog can disappear for several snapshots without leaving
+            // the DOM. Keep only surviving backend identities, never guessed label matches.
+            dormant: self.prior_ids.into_iter().take(512).collect(),
             node_count,
         }
     }

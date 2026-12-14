@@ -1,7 +1,9 @@
-function(filling = false) {
+function(filling = false, report = false) {
   // Keep live fill/check in sync with the snapshot's choice_state.
   const el = this;
+  if (report && !el.isConnected) return null;
   const native = el.control || el;
+  if (report && (native.indeterminate || el.getAttribute('aria-checked') === 'mixed')) return 'mixed';
   if (native.matches('input[type=checkbox],input[type=radio]')) return native.checked;
   const aria = el.getAttribute('aria-checked');
   if (aria !== null) return aria === 'true';
@@ -12,6 +14,7 @@ function(filling = false) {
     if (inputs.length === 1) return inputs[0].checked;
   }
   if (!widget) return null;
+  if (report && (el.dataset.state === 'indeterminate' || el.classList.contains('is-indeterminate'))) return 'mixed';
   if (['checked','on'].includes(el.dataset.state)) return true;
   if (['unchecked','off','indeterminate'].includes(el.dataset.state)) return false;
   return [...el.classList].some(c => /^(?:is-|.*--)?checked$/.test(c));
