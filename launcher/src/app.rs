@@ -19,6 +19,7 @@ enum Tab {
     Options,
     Connect,
     Evidence,
+    Audit,
     Logs,
 }
 
@@ -103,6 +104,7 @@ pub struct App {
     mem_local: Vec<files::MemHost>,
     mem_remote: HashMap<String, Result<Vec<files::MemHost>, String>>,
     mem_asked: bool,
+    audit: Vec<files::AuditEntry>,
     // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
     shot: Option<(PathBuf, Instant, f32, bool)>,
 }
@@ -149,6 +151,7 @@ impl App {
             mem_local: Vec::new(),
             mem_remote: HashMap::new(),
             mem_asked: false,
+            audit: Vec::new(),
             shot: std::env::var_os("AIB_LAUNCHER_SHOT").map(|p| {
                 let secs = std::env::var("AIB_LAUNCHER_SHOT_SECS").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1.5);
                 (PathBuf::from(p), Instant::now(), secs, false)
@@ -158,7 +161,7 @@ impl App {
         app.remotes = files::remotes();
         app.ev_source = std::env::var("AIB_LAUNCHER_SOURCE").ok().filter(|s| !s.is_empty());
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
-            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote, Tab::Memory].get(t).copied().unwrap_or(Tab::Sessions));
+            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote, Tab::Memory, Tab::Audit].get(t).copied().unwrap_or(Tab::Sessions));
         }
         if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
             // development aid: open the evidence page on this run (0 = newest)
@@ -178,6 +181,7 @@ impl App {
         match t {
             Tab::Remote => self.refresh_remotes(),
             Tab::Memory => self.load_memory(),
+            Tab::Audit => self.audit = files::audit_entries(500),
             Tab::Evidence => self.load_evidence(),
             Tab::Logs => {
                 self.logs = files::logs();
@@ -451,6 +455,7 @@ impl eframe::App for App {
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
                     (Tab::Evidence, Icon::Evidence, "证据", None),
+                    (Tab::Audit, Icon::Audit, "审计", None),
                     (Tab::Logs, Icon::Logs, "日志", None),
                 ];
                 for (t, icon, label, badge) in items {
@@ -497,6 +502,7 @@ impl eframe::App for App {
                     Tab::Options => self.options_tab(ui),
                     Tab::Remote => self.remote_tab(ui),
                     Tab::Memory => self.memory_tab(ui),
+                    Tab::Audit => self.audit_tab(ui),
                     _ => self.connect_tab(ui),
                     }
                 });
@@ -1108,6 +1114,42 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn audit_tab(&mut self, ui: &mut egui::Ui) {
+        kit::page_title(ui, "审计", "这台电脑发给别的电脑的每条指令：发给谁、是什么、成功与否、花了多久。只是这台电脑自己的记录，不是对方的证据（证据留在对方那台电脑上）。");
+        ui.horizontal(|ui| {
+            if kit::btn_ghost(ui, "刷新").clicked() {
+                self.audit = files::audit_entries(500);
+            }
+            if kit::btn_ghost(ui, "打开文件").clicked() {
+                run::reveal(&files::audit_file());
+            }
+        });
+        ui.add_space(6.0);
+        if self.audit.is_empty() {
+            kit::card(ui, |ui| {
+                ui.label(RichText::new("还没有发给别的电脑的指令").color(MUTED));
+            });
+            return;
+        }
+        for e in &self.audit {
+            kit::card(ui, |ui| {
+                ui.horizontal(|ui| {
+                    kit::status_dot(ui, if e.ok { GOOD } else { BAD }, false);
+                    ui.label(bold(&e.remote, 15.5));
+                    ui.label(mono(e.tool.as_deref().unwrap_or(&e.op), 13.0).color(ACCENT));
+                    kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(files::ago(e.ts)).size(12.0).color(DIM));
+                        ui.label(mono(format!("{} ms", e.ms), 11.5).color(DIM));
+                    });
+                });
+                if let Some(err) = &e.error {
+                    ui.add(egui::Label::new(RichText::new(err).size(12.5).color(WARN)).truncate());
+                }
+            });
         }
     }
 

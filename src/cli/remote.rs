@@ -59,23 +59,33 @@ pub fn find(name: &str) -> Result<Remote> {
     load_all().into_iter().find(|r| r.name == name).ok_or_else(|| anyhow!("no computer named {name:?} (aib remote list; add one with: aib remote add <name> <host:port> <token>)"))
 }
 
-/// The wire call: one request, one answer.
+/// The wire call: one request, one answer. Every call is written to this computer's own audit log
+/// (`crate::audit`) before returning, whether it reached the other computer or not.
 pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> Result<Value> {
+    let started = std::time::Instant::now();
+    let op = req["op"].as_str().unwrap_or("").to_string();
+    let tool = req["name"].as_str().map(str::to_string);
+    let args = req.get("args").cloned();
     req["token"] = json!(r.token);
     req["session"] = json!(session);
-    let sock = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect((r.host.as_str(), r.port)))
-        .await
-        .map_err(|_| anyhow!("{}: {}:{} did not answer within 8 s (is `aib serve` running there, and is the port open in its firewall?)", r.name, r.host, r.port))?
-        .map_err(|e| anyhow!("{}: cannot connect to {}:{} ({e}); is `aib serve` running there, and is the port open in its firewall?", r.name, r.host, r.port))?;
-    let (rd, mut wr) = sock.into_split();
-    wr.write_all(format!("{req}\n").as_bytes()).await?;
-    wr.flush().await?;
-    let mut lines = BufReader::new(rd).lines();
-    let line = tokio::time::timeout(wait + Duration::from_secs(10), lines.next_line())
-        .await
-        .map_err(|_| anyhow!("{}: no answer within {} s", r.name, wait.as_secs()))??
-        .ok_or_else(|| anyhow!("{}: the connection was closed without an answer (this computer may not be allowed by its --allow list)", r.name))?;
-    Ok(serde_json::from_str(&line)?)
+    let result: Result<Value> = async {
+        let sock = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect((r.host.as_str(), r.port)))
+            .await
+            .map_err(|_| anyhow!("{}: {}:{} did not answer within 8 s (is `aib serve` running there, and is the port open in its firewall?)", r.name, r.host, r.port))?
+            .map_err(|e| anyhow!("{}: cannot connect to {}:{} ({e}); is `aib serve` running there, and is the port open in its firewall?", r.name, r.host, r.port))?;
+        let (rd, mut wr) = sock.into_split();
+        wr.write_all(format!("{req}\n").as_bytes()).await?;
+        wr.flush().await?;
+        let mut lines = BufReader::new(rd).lines();
+        let line = tokio::time::timeout(wait + Duration::from_secs(10), lines.next_line())
+            .await
+            .map_err(|_| anyhow!("{}: no answer within {} s", r.name, wait.as_secs()))??
+            .ok_or_else(|| anyhow!("{}: the connection was closed without an answer (this computer may not be allowed by its --allow list)", r.name))?;
+        Ok(serde_json::from_str(&line)?)
+    }
+    .await;
+    crate::audit::log(&r.name, &op, tool.as_deref(), args.as_ref(), &result, started.elapsed());
+    result
 }
 
 // ---- `aib remote ...` ----

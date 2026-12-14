@@ -52,7 +52,7 @@ fn now_ms() -> u128 {
 }
 
 /// Drop string values the AI typed; keep everything else (ids, flags, urls) as is.
-fn redact(v: &Value, key: &str) -> Value {
+pub(crate) fn redact(v: &Value, key: &str) -> Value {
     match v {
         Value::String(s) if matches!(key, "text" | "value") => json!(format!("<{} chars>", s.chars().count())),
         Value::Array(a) => Value::Array(a.iter().map(|x| redact(x, key)).collect()),

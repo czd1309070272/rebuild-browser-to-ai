@@ -1,6 +1,7 @@
 // the tool list is one big json! literal
 #![recursion_limit = "512"]
 
+mod audit;
 mod cdp;
 mod cli;
 mod dev;

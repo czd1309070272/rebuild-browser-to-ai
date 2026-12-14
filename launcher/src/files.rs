@@ -196,6 +196,45 @@ pub fn log_label(p: &Path) -> String {
     format!("{name}  ·  {when}")
 }
 
+// ---- audit (commands this computer sent to others) ----
+
+pub struct AuditEntry {
+    pub ts: u64,
+    pub remote: String,
+    pub op: String,
+    pub tool: Option<String>,
+    pub ok: bool,
+    pub error: Option<String>,
+    pub ms: u64,
+}
+
+pub fn audit_file() -> PathBuf {
+    local_root().join("audit.jsonl")
+}
+
+/// This computer's own record of commands it sent to other computers (see `crate::audit` in the
+/// main crate), newest first. Independent of any evidence trail: it says what *this* computer
+/// asked for, not what happened on the other side.
+pub fn audit_entries(limit: usize) -> Vec<AuditEntry> {
+    let text = std::fs::read_to_string(audit_file()).unwrap_or_default();
+    let mut out: Vec<AuditEntry> = text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .map(|v| AuditEntry {
+            ts: v["ts"].as_u64().unwrap_or(0),
+            remote: v["remote"].as_str().unwrap_or("").to_string(),
+            op: v["op"].as_str().unwrap_or("").to_string(),
+            tool: v["tool"].as_str().map(str::to_string),
+            ok: v["ok"].as_bool().unwrap_or(false),
+            error: v["error"].as_str().map(str::to_string),
+            ms: v["ms"].as_u64().unwrap_or(0),
+        })
+        .collect();
+    out.reverse();
+    out.truncate(limit);
+    out
+}
+
 // ---- site memory (`remember`/`recall`) ----
 
 pub struct MemEntry {

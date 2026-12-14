@@ -183,6 +183,7 @@ pub enum Icon {
     Logs,
     Remote,
     Memory,
+    Audit,
 }
 
 fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
@@ -231,6 +232,13 @@ fn paint_icon(p: &egui::Painter, c: Pos2, icon: Icon, color: Color32) {
             p.line_segment([tr, br], s);
             p.line_segment([bl, notch], s);
             p.line_segment([br, notch], s);
+        }
+        Icon::Audit => {
+            // a clipboard with a checkmark: a record that something was asked for and done
+            p.rect_stroke(Rect::from_center_size(c + vec2(0.0, 1.0), vec2(14.0, 16.0)), CornerRadius::same(2), s, StrokeKind::Middle);
+            p.rect_stroke(Rect::from_center_size(c + vec2(0.0, -8.0), vec2(6.0, 3.0)), CornerRadius::same(1), s, StrokeKind::Middle);
+            p.line_segment([c + vec2(-3.5, 2.0), c + vec2(-1.0, 5.0)], s);
+            p.line_segment([c + vec2(-1.0, 5.0), c + vec2(4.0, -2.0)], s);
         }
     }
 }
