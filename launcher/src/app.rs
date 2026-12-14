@@ -1465,14 +1465,19 @@ fn audit_row(ui: &mut egui::Ui, idx: usize, e: &files::AuditEntry, selected: boo
         });
         ui.horizontal(|ui| {
             kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
-            ui.label(RichText::new(files::ago(e.started / 1000)).size(12.0).color(DIM));
+            // a fixed-size label for the relative time, so "刚刚" and "3 分钟前" do not push the
+            // ms column by a different amount on every row
+            ui.add_sized(vec2(64.0, 18.0), egui::Label::new(RichText::new(files::ago(e.started / 1000)).size(12.0).color(DIM)));
             ui.label(mono(format!("{} ms", e.ms()), 11.5).color(DIM));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if kit::btn_ghost(ui, if selected { "详情 ▸" } else { "详情" }).clicked() {
+                if kit::btn_ghost(ui, "详情").clicked() {
                     *picked = Some(idx);
                 }
             });
         });
+        if selected {
+            ui.label(RichText::new("已选中，详情见右侧").size(11.0).color(ACCENT));
+        }
     });
 }
 
