@@ -1192,8 +1192,8 @@ impl App {
 
         let gap = ui.spacing().item_spacing.x;
         let total_w = ui.available_width();
-        let left_w = 480.0f32.min(total_w * 0.55);
-        let right_w = (total_w - left_w - gap - 2.0).max(260.0);
+        let left_w = (total_w * 0.42).clamp(320.0, 460.0);
+        let right_w = (total_w - left_w - gap - 2.0).max(300.0);
         let h = (ui.available_height() - 4.0).max(300.0);
 
         let mut picked: Option<usize> = None;
@@ -1457,17 +1457,20 @@ fn memory_host_card(ui: &mut egui::Ui, h: &files::MemHost) {
 
 fn audit_row(ui: &mut egui::Ui, idx: usize, e: &files::AuditEntry, selected: bool, picked: &mut Option<usize>) {
     kit::card(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
             kit::status_dot(ui, if e.ok { GOOD } else { BAD }, false);
             ui.label(bold(&e.remote, 14.5));
             ui.label(mono(e.tool.as_deref().unwrap_or(&e.op), 12.5).color(ACCENT));
+        });
+        ui.horizontal(|ui| {
+            kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
+            ui.label(RichText::new(files::ago(e.started / 1000)).size(12.0).color(DIM));
+            ui.label(mono(format!("{} ms", e.ms()), 11.5).color(DIM));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if kit::btn_ghost(ui, if selected { "详情 ▸" } else { "详情" }).clicked() {
                     *picked = Some(idx);
                 }
-                ui.label(RichText::new(files::ago(e.started / 1000)).size(12.0).color(DIM));
-                ui.label(mono(format!("{} ms", e.ms()), 11.5).color(DIM));
-                kit::pill(ui, if e.ok { "成功" } else { "失败" }, if e.ok { GOOD } else { BAD });
             });
         });
     });
