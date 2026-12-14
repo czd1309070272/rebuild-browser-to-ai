@@ -1,7 +1,7 @@
 """Site memory: remember/recall/forget/forget_site. memory.html and memory2.html share a host (same
 test server) but have different content, so navigating between them exercises the real case this is
 for: a locator saved on one page of a site no longer matching once the site moves on."""
-import json, os, socket, subprocess, sys, threading
+import json, os, re, socket, subprocess, sys, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 exe, base = sys.argv[1], sys.argv[2]
@@ -97,6 +97,28 @@ tool("open", url=base2 + "/memory.html")
 listing, _ = tool("recall")
 check("a memory made on one localhost port does not leak into another", "port probe" not in listing, listing)
 srv2.shutdown()
+
+# a link's href disambiguates it from identical-looking siblings even after the page re-renders
+# with more of them visible. Real bug, found by testing against a real page: remembering while a
+# list is filtered down to a single match (its role+text alone is unique then) must still resolve
+# once the list is back to showing several entries with the exact same text.
+tool("open", url=base + "/memory.html")
+tool("click", id=5)  # "Filter to B only": now only one "Reorder" link is on the page
+filtered, _ = tool("read")
+link_id = int(re.search(r"\[(\d+) Reorder\]", filtered).group(1))
+tool("remember", name="reorder b", id=link_id)
+tool("click", id=6)  # "Show all": three identical-text "Reorder" links exist now
+r, err = tool("recall", name="reorder b")
+check("a link's href still resolves it with several same-text links present", not err and "resolved" in r, r)
+resolved_id = int(re.search(r"\[(\d+)\]", r).group(1))
+restored, _ = tool("read")
+# the compact page text does not repeat an identical href for every same-text sibling, so check by
+# document order instead (the fixture always renders sku=A, B, C in that order): B is the 2nd one
+ids_in_order = [int(x) for x in re.findall(r"\[(\d+) Reorder\]", restored)]
+check("all 3 same-text links are back", len(ids_in_order) == 3, restored)
+check("the resolved link really is sku=B (2nd of A, B, C), not just any Reorder link", ids_in_order[1:2] == [resolved_id], (resolved_id, ids_in_order))
+tool("forget", name="reorder b")
+
 tool("open", url=base + "/memory2.html")
 
 # cap + LRU eviction: fill a host up to the cap with note-only memories, then push one more past it

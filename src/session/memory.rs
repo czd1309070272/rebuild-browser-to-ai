@@ -56,12 +56,19 @@ fn save(host: &str, mem: &SiteMemory) -> Result<()> {
     Ok(())
 }
 
-/// The same locator priority `export_test` uses for a Playwright locator (test id > role+name (by
-/// position when there are several) > placeholder > id > a CSS path) - but as a `target` for
-/// `resolve_target`, built from the element's `locator_facts` - best first. `resolve_target`'s own
-/// idea of an element's role or name does not always agree with `locator_facts`'s (they are two
-/// separate heuristics), so `remember` tries these in order and keeps the first that actually
-/// resolves back to the same element, instead of trusting the top one blindly.
+/// Like `export_test`'s Playwright locator priority (test id > role+name (by position when there
+/// are several) > placeholder > id > a CSS path), but with one addition and used differently: this
+/// builds a `target` for `resolve_target`, from the element's `locator_facts`, best first, and
+/// `remember` tries them in order and keeps the first that actually resolves back to the same
+/// element - `resolve_target`'s own idea of an element's role or name does not always agree with
+/// `locator_facts`'s (they are two separate heuristics), so trusting the top one blindly is not
+/// safe.
+///
+/// A link's `href` is tried right after test id, before role+name: list pages very often repeat
+/// the same link text on every row ("Reorder", "Book", "Edit" ...) while each row's href is
+/// unique, and visible text that happens to be unique *only* while the page is in some filtered or
+/// scrolled state (which is often exactly when an element gets remembered) stops being unique once
+/// the page is back to its unfiltered default - href does not have that problem.
 fn candidate_targets(f: &Value) -> Vec<Value> {
     let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
     let mut out = Vec::new();
@@ -71,6 +78,9 @@ fn candidate_targets(f: &Value) -> Vec<Value> {
                 out.push(json!({"testid": v}));
             }
         }
+    }
+    if let Some(href) = f["href"].as_str().filter(|h| !h.is_empty()) {
+        out.push(json!({"css": format!("a[href=\"{}\"]", esc(href))}));
     }
     let (role, name) = (f["role"].as_str().unwrap_or(""), f["name"].as_str().unwrap_or(""));
     if !role.is_empty() && !name.is_empty() {
@@ -225,5 +235,34 @@ impl Session {
             std::fs::remove_file(&f)?;
         }
         Ok(format!("Forgot everything remembered on {host}."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_links_href_is_tried_before_role_and_name() {
+        // real bug, found by testing against a real page: a list repeats "Reorder" on every row,
+        // and is unique only while the row is the single one left after a search filter - the
+        // href (which encodes the row's own SKU) stays unique either way
+        let f = json!({"tag": "a", "role": "link", "name": "Reorder", "same": {"count": 1, "index": 0}, "href": "/supplier.html?sku=SKU-1007"});
+        let c = candidate_targets(&f);
+        assert_eq!(c[0], json!({"css": "a[href=\"/supplier.html?sku=SKU-1007\"]"}), "{c:?}");
+        assert!(c.iter().any(|t| t["role"] == "link" && t["text"] == "Reorder"), "{c:?}");
+    }
+
+    #[test]
+    fn a_testid_still_comes_before_href() {
+        let f = json!({"tag": "a", "testid": {"attr": "data-testid", "value": "buy", "count": 1}, "href": "/x?id=1"});
+        assert_eq!(candidate_targets(&f)[0], json!({"testid": "buy"}));
+    }
+
+    #[test]
+    fn no_href_means_no_href_candidate() {
+        let f = json!({"tag": "button", "role": "button", "name": "Save", "same": {"count": 1, "index": 0}});
+        let c = candidate_targets(&f);
+        assert!(!c.iter().any(|t| t.get("css").is_some_and(|v| v.as_str().unwrap_or("").starts_with("a["))), "{c:?}");
     }
 }

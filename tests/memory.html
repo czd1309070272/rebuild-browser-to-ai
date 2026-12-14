@@ -3,5 +3,14 @@
 <head><title>Memory page A</title></head>
 <body>
 <button>Search</button>
+<div id="list"></div>
+<button id="filterbtn">Filter to B only</button>
+<button id="allbtn">Show all</button>
+<script>
+const ALL = '<a href="/x?sku=A">Reorder</a> <a href="/x?sku=B">Reorder</a> <a href="/x?sku=C">Reorder</a>';
+document.getElementById('list').innerHTML = ALL;
+document.getElementById('filterbtn').onclick = () => { document.getElementById('list').innerHTML = '<a href="/x?sku=B">Reorder</a>'; };
+document.getElementById('allbtn').onclick = () => { document.getElementById('list').innerHTML = ALL; };
+</script>
 </body>
 </html>

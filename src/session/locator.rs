@@ -70,6 +70,7 @@ const LOCATOR_JS: &str = r#"function(){
     placeholder:el.getAttribute('placeholder')||'',
     password:type==='password',
     multiple:!!el.multiple,
+    href:tag==='a'?el.getAttribute('href'):null,
     css:path.join(' > ')};
 }"#;
 
