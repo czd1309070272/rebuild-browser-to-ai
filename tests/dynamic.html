@@ -3,7 +3,7 @@
 <input name="filter" role="combobox" aria-controls="matches" autocomplete="off">
 <div id="matches" role="listbox">Previous results</div>
 <ul><li id="noise">unrelated list</li></ul>
-<div><input placeholder="Pick owner" readonly><input name="owner" placeholder="Pick owner"></div>
+<div><div><input placeholder="Pick owner" readonly></div><div><input name="owner" placeholder="Pick owner"></div></div>
 <ul id="people"><li>All people</li></ul>
 <button onclick="panel.hidden=!panel.hidden">Toggle panel</button>
 <div id="panel"><button onclick="this.textContent='Activated'">Panel action</button></div>
@@ -26,3 +26,5 @@ document.querySelector('[name=owner]').oninput = e => {
 <div id="rows"><button>Repeated</button><button>Repeated</button></div>
 <button onclick="const rows=document.getElementById('rows'); rows.replaceChildren(...[...rows.children].map(n=>n.cloneNode(true)))">Rebuild rows</button>
 <button onclick="const rows=document.getElementById('rows'); rows.firstElementChild.replaceWith(rows.firstElementChild.cloneNode(true))">Replace first row</button>
+<button role="checkbox" aria-checked="false" onclick="const chip=document.getElementById('chip'); chip.hidden=!chip.hidden">Pear</button>
+<span class="kit-tag" id="chip" hidden>Pear<i class="kit-tag__close">×</i></span>

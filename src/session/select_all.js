@@ -19,8 +19,20 @@ function(watch) {
   const search = field.matches('input[type=search],[role=searchbox],[list]') ||
     /(?:^|[^a-z])(?:search|filter)|搜索|搜寻|查找|筛选|检索/i.test([field.placeholder,field.name,field.id,field.getAttribute('aria-label')].join(' '));
   // Custom pickers often pair a read-only display with a separate filter field.
-  const picker = !combo && !search && field.placeholder && field.parentElement &&
-    [...field.parentElement.querySelectorAll(':scope > input[readonly],:scope > div > input[readonly]')].some(el => el.placeholder === field.placeholder);
+  // The two fields may be in separate wrappers. Inspect only small local groups.
+  const picker = !combo && !search && (() => {
+    for (let p = field, depth = 0; p && depth < 4 && p !== document.body; p = p.parentElement, depth++) {
+      if (/(?:^|[-_\s])(cascader|autocomplete|typeahead|combobox|multiselect)(?:$|[-_\s])/i.test(p.className)) return true;
+      if (!field.placeholder || p === field || p.childElementCount > 8) continue;
+      for (const child of p.children) {
+        if (child.contains(field)) continue;
+        const display = child.matches('input[readonly]') ? child :
+          child.childElementCount <= 8 && [...child.children].find(el => el.matches('input[readonly]'));
+        if (display && display.placeholder === field.placeholder) return true;
+      }
+    }
+    return false;
+  })();
   if (!combo && !search && !picker && !field.hasAttribute('aria-controls')) return;
 
   // The promise stays in the browser. Only a boolean crosses CDP, never the query or result text.

@@ -476,6 +476,7 @@ sign-ins and cookies from it are not kept",
     let cached = matches!(name, "find" | "outline"); // answered from the page's text, no picture of the whole page
     let mut fill_note: Option<String> = None;
     let mut click_note: Option<String> = None;
+    let mut toggle_tag = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
     // options, suggestions, dialogs) when they land outside the part of the page shown
     let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
@@ -677,6 +678,15 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             if let Ok(d) = s.diagnose(id).await {
                 click_note = if crate::dev::enabled() { dev::click_problem(&d) } else { dev::covered_note(&d) };
             }
+            // A multi-select can keep its hidden checkbox unchecked even after adding
+            // a selection. Track an exact, unique removal label on the same page.
+            if let Some(page) = &s.last {
+                if let Some(el) = page.elements.iter().find(|e| e.id == id && e.kind == "toggle" && !e.label.is_empty()) {
+                    let tag = format!("remove {}", el.label);
+                    let count = page.elements.iter().filter(|e| e.kind == "click" && e.label == tag).count();
+                    toggle_tag = Some((id, tag, count));
+                }
+            }
             fill_note = s.click(id).await?;
         }
         "click_at" => {
@@ -810,6 +820,16 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             None => (format!("# {}\n{}", page.title, page.url), &page.lines[..]),
         },
     };
+    if let (Some((id, tag, previous)), Some((url, _))) = (toggle_tag, &before) {
+        if url == &page.url {
+            let current = page.elements.iter().filter(|e| e.kind == "click" && e.label == tag).count();
+            match (previous, current) {
+                (0, 1) => fill_note = Some(format!("toggle {id}: selection tag added")),
+                (1, 0) => fill_note = Some(format!("toggle {id}: selection tag removed")),
+                _ => {}
+            }
+        }
+    }
     // after a scroll, show exactly what is on screen now (not a page of the whole document)
     let mut shown_now: std::collections::HashSet<String> = Default::default();
     // an action that left the page where it was: only the lines that differ from before
