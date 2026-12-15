@@ -1,5 +1,5 @@
 // Runs only as host code on a resolved element. Never accepts JS from a package.
-function selection(expected, additions) {
+function selection(expected, additions, cache = new Map()) {
   const reject = error => ({error});
   if (!this.isConnected || this.matches(':disabled')) return reject('stale or disabled control');
   const page = {origin:location.origin,url:location.href,epoch:performance.timeOrigin};
@@ -17,7 +17,12 @@ function selection(expected, additions) {
   const native = this.matches('select[multiple]');
   const root = this.closest('.el-cascader');
   if (!native && !root) return reject('unsupported control');
-  const norm = value => value.trim().split(/\s*\/\s*/).join(' / ');
+  // Cache normalization only for this batch. Re-read live text, states and
+  // identities even when a framework reuses nodes or replaces the entire list.
+  const norm = value => {
+    if (!cache.has(value)) cache.set(value, value.trim().split(/\s*\/\s*/).join(' / '));
+    return cache.get(value);
+  };
   let nodes, options, selected;
   if (native) {
     nodes = Array.from(this.options);
@@ -89,8 +94,12 @@ function selection(expected, additions) {
       wanted.add(options[i].path);
       nodes[i].click();
       if (j + 1 === additions.length) break;
-      await Promise.resolve();
-      const next = selection.call(this, 'step', []);
+      // Cascading reactive components can flush the option, model and tags
+      // in separate microtasks. Let a short chain settle without timer clamping.
+      // Slower (timer/network) updates fall back to the host readback loop.
+      for (let tick = 0; tick < 6; tick++) await Promise.resolve();
+      if (performance.now() - start >= 60) return {attempted:j + 1};
+      const next = selection.call(this, 'step', [], cache);
       if (next.error) return next;
       if (!next.ready || next.selected.length !== wanted.size ||
           !next.selected.every(path => wanted.has(path)) || performance.now() - start >= 60)

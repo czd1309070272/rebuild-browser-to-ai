@@ -162,7 +162,13 @@ async fn apply_selection(
                 actual.sort();
                 if actual == expected && (!custom || pending.is_empty() || raw["ready"] == true) {
                     if custom {
-                        batch = if delay == 0 && attempted == k { (batch * 2).min(8) } else { 1 };
+                        batch = if delay > 0 {
+                            1
+                        } else if attempted < k {
+                            attempted
+                        } else {
+                            (batch * 2).min(8)
+                        };
                     }
                     matched = true;
                     break;

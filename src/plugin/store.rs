@@ -58,7 +58,12 @@ impl Store {
     }
 
     pub fn event(&self, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
-        let tx = self.db.unchecked_transaction()?;
+        // Reserve the writer before reading the chain head. A concurrent status
+        // lookup can update the audit cursor, blocking a deferred lock upgrade.
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         if op == "run.start" {
             tx.execute(
                 "INSERT INTO jobs(id,task) VALUES(?,?)",

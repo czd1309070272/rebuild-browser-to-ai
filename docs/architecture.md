@@ -6,7 +6,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 ## 批量选择的执行边界
 
-`plugin/run.rs` 负责动态批次、回读与审计，`plugin/sdk.rs` 在执行机复查授权并限制批量大小。`session/selection.js` 在当前控件上核对状态并返回已尝试的数量，`session/selection.rs` 等待浏览器返回。插件只提供匹配计划，执行成功以宿主回读的完整名单为准。
+`plugin/run.rs` 负责动态批次、回读与审计，`plugin/sdk.rs` 在执行机复查授权并限制批量大小。`session/selection.js` 在当前控件上核对状态并返回已尝试的数量，`session/selection.rs` 等待浏览器返回。插件只提供匹配计划，执行成功以宿主回读的完整名单为准。`plugin/store.rs` 写入事件时先获取 SQLite 写事务，再读取审计链头，避免并发查询更新校验游标时发生锁升级冲突。
 
 ## 一次页面操作经过哪里
 

@@ -33,6 +33,7 @@ def wait_port(port, secs=15):
 srv_home, cli_home = tempfile.mkdtemp(), tempfile.mkdtemp()
 env_srv = dict(os.environ, AIB_HOME=srv_home, AIB_PROFILE="temp", AIB_DAEMON_IDLE="300")
 env_srv.pop("AIB_EVIDENCE", None)
+env_srv.pop("AIB_REMOTE", None)
 env_cli = dict(os.environ, AIB_HOME=cli_home, AIB_PROFILE="temp")
 env_cli.pop("AIB_REMOTE", None)
 
@@ -149,6 +150,8 @@ try:
     wait_phase("interrupt", "run.review")
     events = json.loads(aib("plugin", "audit", "batch-select", "--task", "interrupt", env=env_srv)[1])
     assert 0 < sum(e["op"] == "batch" for e in events) < len(rows)
+    cancel_at = next(i for i, e in enumerate(events) if e["op"] == "cancel")
+    assert [e["op"] for e in events[cancel_at + 1:] if e["op"].startswith("run.")] == ["run.review"]
     aib("--remote", "pc2", "stop", "--session", "rt")
 
     with socket.socket() as stub:
@@ -250,5 +253,8 @@ finally:
         if pr:
             pr.kill()
             pr.wait(timeout=10)
+    # The server daemon uses its own temporary home, outside run_all's registry.
+    # Also release the browser profile when a cancellation assertion fails.
+    aib("stop", "--all", env=env_srv)
 
 print("ALL PASS" if not fails else "FAILED")

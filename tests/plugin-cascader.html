@@ -21,7 +21,7 @@ for (const name of names) {
     if (mode === 'drift' && name === 'Three') document.querySelector('output').textContent = 'UnexpectedClick';
     if (mode === 'slow') return setTimeout(render, 60);
     if (mode === 'late' && name === 'Two') return setTimeout(render, 90);
-    if (mode === 'bulk') return queueMicrotask(render);
+    if (mode === 'bulk') return queueMicrotask(() => queueMicrotask(render));
     render();
   };
   function render() {
