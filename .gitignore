@@ -48,5 +48,6 @@
 /target-base
 /launcher/target*
 !/tests/plugin-select.html
+!/tests/plugin-cascader.html
 !/tests/plugin_baseline.py
 !/tests/plugin_test.py

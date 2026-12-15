@@ -15,7 +15,18 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
     let task = req["task"].as_str().context("missing task")?;
     let db = Store::open()?;
     let hash = db.active(id)?;
-    ensure!(!hash.is_empty(), "plugin not enabled");
+    ensure!(
+        !hash.is_empty() && req["digest"] == hash,
+        "plugin_missing or incompatible version"
+    );
+    ensure!(
+        task.len() <= 64
+            && !task.is_empty()
+            && task
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c)),
+        "invalid task ID"
+    );
     let pkg = db.snapshot(&hash)?;
     ensure!(pkg.manifest.id == id, "identity mismatch");
     ensure!(
@@ -47,8 +58,9 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
         json!({"task":task,"count":input.len(),"apply":apply}),
     )?;
     let started = std::time::Instant::now();
-    let result:Result<Value>=async{
+    let result: Result<Value> = async {
         let mut raw=session.selection(target,&Value::Null,&[]).await?;
+        let url=raw["url"].clone();
         let snapshot:Snapshot=serde_json::from_value(raw.clone())?;
         let custom=raw["kind"]=="cascader";
         if custom {ensure!(input.iter().all(|s|s.contains(" / ")),"filtered cascader requires complete paths");}
@@ -60,6 +72,7 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
         if apply{
             while !pending.is_empty(){
                 ensure!(db.active(id)?==hash,"plugin changed or disabled");
+                ensure!(!db.cancelled(id,task)?,"task cancelled");
                 let current:Snapshot=serde_json::from_value(raw.clone())?;
                 let k=pending.len().min(if custom{1}else{20});
                 let mut indices=vec![];
@@ -74,8 +87,9 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
                 let mut matched=false;
                 for _ in 0..15{
                     if custom { tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
-                    raw=session.selection(target,&Value::Null,&[]).await?;
-                    ensure!(raw["url"].is_string(),"lost page");
+                    let mode=if custom && pending.is_empty(){json!("verify")}else{Value::Null};
+                    raw=session.selection(target,&mode,&[]).await?;
+                    ensure!(raw["url"]==url,"lost page");
                     let mut actual:Vec<String>=serde_json::from_value(raw["selected"].clone())?;
                     actual.sort();
                     if actual==expected {matched=true;break}

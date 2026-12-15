@@ -12,13 +12,16 @@ function (expected, additions) {
     options = nodes.map(o => ({path:o.label.trim(), disabled:o.matches(':disabled')}));
     selected = options.filter((_, i) => nodes[i].selected).map(o => o.path);
   } else {
-    if (root.querySelector('.el-cascader__collapse-tags,.el-cascader__collapse-tags-tooltip') ||
-        root.classList.contains('is-disabled')) return reject('collapsed or disabled selection');
+    if (root.classList.contains('is-disabled')) return reject('disabled selection');
     const tags = [...root.querySelectorAll('.el-cascader__tags .el-tag')];
     selected = tags.map(tag => norm(tag.textContent));
+    const collapse = selected.at(-1)?.match(/^\+\s*(\d+)$/);
+    if (collapse) selected.pop();
     if (selected.some(s => !s || /^\+\s*\d/.test(s))) return reject('incomplete tags');
+    if (!collapse && expected === 'verify') return {selected, url:location.href};
     const search = root.querySelector('input.el-cascader__search-input');
-    if (!search || search !== document.activeElement || !search.value.trim())
+    // Element Plus resets the filter to a space after each pick, retaining the visible list.
+    if (!search || search !== document.activeElement)
       return reject('focus the cascader search field and type a filter first');
     const lists = [...document.querySelectorAll('.el-cascader__suggestion-panel')]
       .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
@@ -26,6 +29,16 @@ function (expected, additions) {
     nodes = [...lists[0].querySelectorAll('.el-cascader__suggestion-item')];
     if (!nodes.length) return reject('wait for search results');
     options = nodes.map(n => ({path:norm(n.textContent), disabled:n.matches('.is-disabled,[aria-disabled=true]')}));
+    if (collapse) {
+      // Trust a filtered view only if it accounts for every tag, including the hidden count.
+      const checked = nodes.filter(n => n.matches('.is-checked,[aria-selected=true],[aria-checked=true]'))
+        .map(n => norm(n.textContent));
+      if (new Set(checked).size !== selected.length + Number(collapse[1]) ||
+          !selected.every(label => checked.includes(label)))
+        return reject('incomplete tags: visible list does not cover all selected paths');
+      selected = checked;
+      if (expected === 'verify') return {selected, url:location.href};
+    }
   }
   const snap = {options,selected,kind:native?'multi-select':'cascader',url:location.href};
   if (!expected) return snap;

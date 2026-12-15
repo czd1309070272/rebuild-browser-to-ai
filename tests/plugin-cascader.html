@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Filtered cascader</title>
+<div class="el-cascader">
+  <div class="el-cascader__tags"></div>
+  <input class="el-cascader__search-input" placeholder="team">
+</div>
+<ul class="el-cascader__suggestion-panel"></ul>
+<script>
+const search = document.querySelector('input');
+const panel = document.querySelector('ul');
+for (const name of ['One', 'Two', 'Three']) {
+  const item = document.createElement('li');
+  item.className = 'el-cascader__suggestion-item';
+  item.textContent = 'Team / ' + name;
+  item.onclick = () => {
+    item.classList.add('is-checked');
+    const tag = document.createElement('span');
+    tag.className = 'el-tag';
+    tag.textContent = item.textContent;
+    document.querySelector('.el-cascader__tags').append(tag);
+    const tags = document.querySelector('.el-cascader__tags');
+    if (tags.children.length === 3) tag.textContent = '+ 1';
+    search.value = ' ';
+  };
+  panel.append(item);
+}
+</script>

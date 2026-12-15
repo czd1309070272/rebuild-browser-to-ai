@@ -11,6 +11,7 @@ use store::Store;
 
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
+aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
 aib plugin enable|disable|pin|unpin|remove <id@version> | rollback <id> --to VERSION
 aib plugin history|audit|report <id> | diff <id> <from> <to>";
@@ -118,4 +119,64 @@ pub fn command(args: &[String]) -> Result<Value> {
         }
         _ => anyhow::bail!(HELP),
     }
+}
+
+pub fn enabled_digest(id: &str) -> Result<String> {
+    ensure!(package::valid_id(id), "invalid plugin ID");
+    let db = Store::open()?;
+    let hash = db.resolve(id)?;
+    db.snapshot(&hash)?;
+    Ok(hash)
+}
+
+pub fn receipt(
+    id: &str,
+    hash: &str,
+    task: &str,
+    remote: &str,
+    response: Option<&Value>,
+) -> Result<()> {
+    let verified = response.is_some_and(|v| {
+        v["ok"] == true && v["result"]["digest"] == hash && v["result"]["task"] == task
+    });
+    Store::open()?.event(
+        id,
+        hash,
+        "remote.receipt",
+        json!({"task":task,"remote":remote,"verified":verified}),
+    )?;
+    ensure!(
+        verified || !response.is_some_and(|v| v["ok"] == true),
+        "unexpected receipt"
+    );
+    Ok(())
+}
+
+pub fn task(req: &Value) -> Result<Value> {
+    let id = req["id"].as_str().context("missing id")?;
+    ensure!(package::valid_id(id), "invalid id");
+    let key = req["task"].as_str().context("missing task")?;
+    let db = Store::open()?;
+    let last = db
+        .events(id)?
+        .into_iter()
+        .rev()
+        .find(|e| {
+            e["detail"]["task"] == key
+                && matches!(
+                    e["op"].as_str(),
+                    Some("run.start" | "batch" | "run.end" | "run.review" | "cancel")
+                )
+        })
+        .context("unknown task")?;
+    if req["cancel"] == true && matches!(last["op"].as_str(), Some("run.start" | "batch")) {
+        db.event(
+            id,
+            last["digest"].as_str().context("missing digest")?,
+            "cancel",
+            json!({"task":key}),
+        )?;
+        return Ok(json!({"task":key,"cancel_requested":true}));
+    }
+    Ok(last)
 }

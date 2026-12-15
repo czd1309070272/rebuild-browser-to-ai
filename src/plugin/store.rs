@@ -18,6 +18,7 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS versions(id TEXT,version TEXT,hash TEXT UNIQUE,parent TEXT,installed INTEGER DEFAULT 0,PRIMARY KEY(id,version));
         CREATE TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, hash TEXT,pinned INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT,task TEXT,cancelled INTEGER DEFAULT 0,PRIMARY KEY(id,task));
         CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT,hash TEXT);")?;
         Ok(Self { db, root })
     }
@@ -47,9 +48,28 @@ impl Store {
 
     pub fn event(&self, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
+        if op == "run.start" {
+            tx.execute(
+                "INSERT INTO jobs(id,task) VALUES(?,?)",
+                params![id, detail["task"].as_str()],
+            )?;
+        }
+        if op == "cancel" {
+            tx.execute(
+                "UPDATE jobs SET cancelled=1 WHERE id=? AND task=?",
+                params![id, detail["task"].as_str()],
+            )?;
+        }
         Self::append(&tx, id, hash, op, detail)?;
         tx.commit()?;
         Ok(())
+    }
+    pub fn cancelled(&self, id: &str, task: &str) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT cancelled FROM jobs WHERE id=? AND task=?",
+            params![id, task],
+            |r| r.get(0),
+        )?)
     }
     fn append(tx: &Connection, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
         let prev: String = tx

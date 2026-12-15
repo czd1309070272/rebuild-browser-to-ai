@@ -55,6 +55,13 @@ with tempfile.TemporaryDirectory() as tmp:
         cli(*cmd, "--apply", "--task-id", "T1", fail=True)
         assert cli(*cmd, "--apply")["added"] == 0
         assert cli("audit", "sample", "--task", "T1")[-1]["digest"] == first
+        text = page("open", base + "/plugin-cascader.html")
+        target = re.search(r"\[(\d+) input", text).group(1)
+        page("type", target, "Team")
+        names.write_text("Team / One\nTeam / Two\nTeam / Three", encoding="utf8")
+        result = cli("run", "sample", "--target", target, "--session", "batch",
+                     "--file", str(names), "--apply")
+        assert result["added"] == 3, result
     finally:
         page("stop")
         time.sleep(0.5)

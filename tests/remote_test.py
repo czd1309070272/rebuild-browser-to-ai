@@ -74,6 +74,23 @@ try:
     check("a wrong token is refused", "wrong token" in out, out)
     aib("remote", "remove", "bad")
 
+    for home_env in (env_cli, env_srv):
+        code, out = aib("plugin", "test", "plugins/batch-select", env=home_env)
+        assert code == 0, out
+        digest = json.loads(out)["digest"]
+        assert aib("plugin", "install", "plugins/batch-select", "--digest", digest, env=home_env)[0] == 0
+        assert aib("plugin", "enable", "batch-select@0.1.0", env=home_env)[0] == 0
+    code, out = aib("--remote", "pc2", "open", f"{base}/plugin-select.html", "--session", "rt")
+    names = os.path.join(cli_home, "rows.txt")
+    with open(names, "w") as file:
+        file.write("Member1\nMember2")
+    code, out = aib("--remote", "pc2", "--session", "rt", "plugin", "run", "batch-select",
+                    "--target", "1", "--file", names, "--apply", "--task-id", "remote-trial")
+    check("run approved plugin on remote", code == 0 and '"added":2' in out, out)
+    code, out = aib("--remote", "pc2", "plugin", "status", "batch-select", "--task-id", "remote-trial")
+    check("retrieve remote receipt", code == 0 and "run.end" in out and digest in out, out)
+    aib("--remote", "pc2", "stop", "--session", "rt")
+
     code, out = aib("--remote", "pc2", "open", f"{base}/forms.html", "--session", "rt")
     check("open on the other computer", code == 0 and "Form test" in out, out)
     # id 1 is the layout table (tables are now tagged for `extract`); id 2 is the first field

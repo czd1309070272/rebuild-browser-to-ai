@@ -3,6 +3,20 @@ use crate::plugin::flag;
 use anyhow::Context;
 
 pub async fn run(args: &[String]) -> Result<()> {
+    if matches!(args.first().map(String::as_str), Some("status" | "cancel")) {
+        let id = args.get(1).context("missing plugin id")?;
+        let task = flag(args, "--task-id").context("missing --task-id")?;
+        let req = json!({"op":"plugin_task","id":id,"task":task,"cancel":args[0]=="cancel"});
+        let result = if let Some(r) = remote::resolve(flag(args, "--remote"))? {
+            let v = remote::call(&r, "default", req, REPLY_WAIT).await?;
+            anyhow::ensure!(v["ok"] == true, "{}", v["text"]);
+            v["result"].clone()
+        } else {
+            crate::plugin::task(&req)?
+        };
+        println!("{result}");
+        return Ok(());
+    }
     if args.first().map(String::as_str) != Some("run") {
         if args.is_empty() || matches!(args[0].as_str(), "help" | "--help") {
             println!("{}", crate::plugin::HELP);
@@ -42,12 +56,16 @@ pub async fn run(args: &[String]) -> Result<()> {
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{}-{}", crate::audit::now_ms(), std::process::id()));
     anyhow::ensure!(valid_name(&task), "invalid task");
-    let req = json!({"op":"plugin","id":id,"task":task,"target":target,"rows":rows,"apply":apply});
-    anyhow::ensure!(
-        remote::resolve(flag(args, "--remote"))?.is_none(),
-        "local execution only"
-    );
-    let v = request(&name, req, false, REPLY_WAIT).await?;
+    let hash = crate::plugin::enabled_digest(id)?;
+    let req = json!({"op":"plugin","id":id,"task":task,"target":target,"rows":rows,"apply":apply,"digest":hash});
+    eprintln!("task {task}");
+    let v = if let Some(r) = remote::resolve(flag(args, "--remote"))? {
+        let response = remote::call(&r, &name, req, REPLY_WAIT).await;
+        crate::plugin::receipt(id, &hash, &task, &r.name, response.as_ref().ok())?;
+        response?
+    } else {
+        request(&name, req, false, REPLY_WAIT).await?
+    };
     anyhow::ensure!(v["ok"] == true, "task {task}: {}", v["text"]);
     println!("{}", v["result"]);
     Ok(())

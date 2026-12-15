@@ -36,3 +36,16 @@ aib plugin audit batch-select --task trial-01
 ```
 
 原生多选框按 20 项一批处理。Element Plus 级联框需先聚焦搜索框并输入过滤词，使用搜索结果中的完整路径。每批重新核对目标和原选项，变化或回读失败时停止。关注 skipped 中的行号与原因。若遇到 run.review，先查看实际页面，再以新任务 ID 重做预览。重复执行会跳过已选项。页面自身的选择事件可能触发保存，实际应用需有相应授权。
+
+## 远端执行
+
+两端先分别验证、安装、启用同一包。控制端读取名单，发送结构化行和本地启用版本摘要，远端仅调用已启用且摘要一致的插件。沿用 AIB 原连接，建议在受信网络或 SSH 隧道内使用。远端服务不接收插件源码或管理命令。
+
+```text
+aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --preview
+aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --apply --task-id trial-02
+aib --remote pc2 plugin status batch-select --task-id trial-02
+aib --remote pc2 plugin cancel batch-select --task-id trial-02
+```
+
+任务 ID 在执行端按插件去重。断线先查状态，取消在下一批开始前生效，已发生的页面变更保留。控制端 audit 可查看回执是否核对成功。级联搜索结果必须覆盖折叠标签中的全部已选项，否则停止并提示检查。UAT 单次测得 200 个完整路径追加 20.638 秒，重复执行新增 0。计时来自执行端，不含登录和预先筛选。
