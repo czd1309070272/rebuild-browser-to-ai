@@ -9,6 +9,7 @@ mod config;
 mod files;
 mod kit;
 mod run;
+mod plugins;
 mod theme;
 
 fn main() -> eframe::Result {

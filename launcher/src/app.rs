@@ -1,4 +1,4 @@
-//! The window: a sidebar and five pages.
+//! The window: a sidebar and management pages.
 
 use crate::config::Config;
 use crate::files::{self, EvDir, SkillState, Step};
@@ -20,6 +20,7 @@ enum Tab {
     Connect,
     Evidence,
     Audit,
+    Plugins,
     Logs,
 }
 
@@ -68,6 +69,7 @@ pub struct App {
     rx: Receiver<Msg>,
     cfg: Config,
     tab: Tab,
+    plugins: crate::plugins::Panel,
     sessions: Vec<Sess>,
     asked: bool,
     last_refresh: Option<Instant>,
@@ -108,7 +110,7 @@ pub struct App {
     audit_filter: Option<String>,
     audit_page: usize,
     audit_sel: Option<usize>,
-    // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..4] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
+    // development aid: AIB_LAUNCHER_SHOT=file.png [AIB_LAUNCHER_TAB=0..8] [AIB_LAUNCHER_SHOT_SECS=1.5] saves this window's own picture and exits
     shot: Option<(PathBuf, Instant, f32, bool)>,
 }
 
@@ -121,6 +123,7 @@ impl App {
             rx,
             cfg: Config::load(),
             tab: Tab::Sessions,
+            plugins: Default::default(),
             sessions: Vec::new(),
             asked: false,
             last_refresh: None,
@@ -167,7 +170,7 @@ impl App {
         app.remotes = files::remotes();
         app.ev_source = std::env::var("AIB_LAUNCHER_SOURCE").ok().filter(|s| !s.is_empty());
         if let Some(t) = std::env::var("AIB_LAUNCHER_TAB").ok().and_then(|v| v.parse::<usize>().ok()) {
-            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote, Tab::Memory, Tab::Audit].get(t).copied().unwrap_or(Tab::Sessions));
+            app.go([Tab::Sessions, Tab::Options, Tab::Connect, Tab::Evidence, Tab::Logs, Tab::Remote, Tab::Memory, Tab::Audit, Tab::Plugins].get(t).copied().unwrap_or(Tab::Sessions));
         }
         if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
             // development aid: open the evidence page on this run (0 = newest)
@@ -188,6 +191,7 @@ impl App {
             Tab::Remote => self.refresh_remotes(),
             Tab::Memory => self.load_memory(),
             Tab::Audit => self.load_audit(),
+            Tab::Plugins => self.plugins.refresh(self.exe(), &self.ctx),
             Tab::Evidence => self.load_evidence(),
             Tab::Logs => {
                 self.logs = files::logs();
@@ -469,6 +473,7 @@ impl eframe::App for App {
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
                     (Tab::Evidence, Icon::Evidence, "证据", None),
+                    (Tab::Plugins, Icon::Connect, "插件", None),
                     (Tab::Audit, Icon::Audit, "审计", None),
                     (Tab::Logs, Icon::Logs, "日志", None),
                 ];
@@ -517,6 +522,7 @@ impl eframe::App for App {
                     Tab::Remote => self.remote_tab(ui),
                     Tab::Memory => self.memory_tab(ui),
                     Tab::Audit => self.audit_tab(ui),
+                    Tab::Plugins => self.plugins.show(ui, self.exe()),
                     _ => self.connect_tab(ui),
                     }
                 });

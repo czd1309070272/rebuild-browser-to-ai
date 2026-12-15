@@ -1,4 +1,6 @@
 //! Local lifecycle commands. Browser integration lives outside this module.
+#[cfg(windows)]
+mod limits;
 mod package;
 mod planner;
 pub mod run;
@@ -10,6 +12,7 @@ use std::path::Path;
 use store::Store;
 
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
+aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
@@ -17,6 +20,8 @@ aib plugin enable|disable|pin|unpin|remove <id@version> | rollback <id> --to VER
 aib plugin history|audit|report <id> | diff <id> <from> <to>";
 
 pub fn worker() -> Result<()> {
+    #[cfg(windows)]
+    limits::restrict()?;
     planner::worker()
 }
 
@@ -61,6 +66,14 @@ pub fn command(args: &[String]) -> Result<Value> {
                 );
                 db.change(op, &pkg.manifest.id, &hash)
             }
+        }
+        "promote" => {
+            let pkg = Package::load(Path::new(key))?;
+            let base = flag(args, "--base").context("missing --base")?;
+            let reason = flag(args, "--reason")
+                .filter(|s| !s.trim().is_empty())
+                .context("missing --reason")?;
+            db.promote(&pkg, base, reason)
         }
         "list" => db.list(),
         "discover" => {
@@ -107,16 +120,20 @@ pub fn command(args: &[String]) -> Result<Value> {
                 db.snapshot(&db.resolve(&format!("{id}@{}", args.get(i).context(HELP)?))?)
             };
             let (a, b) = (load(2)?, load(3)?);
-            Ok(json!({"before":a,"after":b}))
+            let left: Vec<_> = a.source.lines().collect();
+            let right: Vec<_> = b.source.lines().collect();
+            let changes: Vec<_> = (0..left.len().max(right.len()))
+                .filter(|&i| left.get(i) != right.get(i))
+                .map(|i| json!({"line":i+1,"before":left.get(i),"after":right.get(i)}))
+                .collect();
+            Ok(json!({"before":a.manifest,"after":b.manifest,"changes":changes}))
         }
         "rollback" => db.change(
             op,
             id,
             &db.resolve(&format!("{id}@{}", flag(args, "--to").context(HELP)?))?,
         ),
-        "enable" | "disable" | "remove" | "pin" | "unpin" | "update" => {
-            db.change(op, id, &db.resolve(key)?)
-        }
+        "enable" | "disable" | "remove" | "pin" | "unpin" => db.change(op, id, &db.resolve(key)?),
         _ => anyhow::bail!(HELP),
     }
 }

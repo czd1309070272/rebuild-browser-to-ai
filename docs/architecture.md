@@ -60,8 +60,8 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 │   │   └── lines.rs / fold.rs / tabulate.rs   文本行、折叠和表格
 │   ├── home.rs / audit.rs / evidence.rs       数据根目录、审计和留痕
 │   └── dev.rs / vision.rs / sites.rs          功能开关和有头站点
-├── launcher/src/                   app 页面、run 命令、files 文件与技能、kit/theme UI
-├── scripts/install-aib-server.ps1   Windows 被控端安装脚本
+├── launcher/src/                   app 页面、plugins 插件面板、run 命令、files 文件与技能、kit/theme UI
+├── scripts/                        install-aib-server 安装服务、check-aib-access 权限探针、sync-aib-plugin 同步插件
 ├── skills/{aib-cli,aib-mcp}/       启动器编译时嵌入的技能原文
 ├── plugins/                       可独立更新的插件样例
 ├── docs/                           当前架构和设计提案

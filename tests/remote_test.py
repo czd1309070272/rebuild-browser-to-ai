@@ -79,7 +79,8 @@ try:
         assert code == 0, out
         digest = json.loads(out)["digest"]
         assert aib("plugin", "install", "plugins/batch-select", "--digest", digest, env=home_env)[0] == 0
-        assert aib("plugin", "enable", "batch-select@0.1.0", env=home_env)[0] == 0
+        version = json.loads(aib("plugin", "list", env=home_env)[1])[0]["version"]
+        assert aib("plugin", "enable", "batch-select@" + version, env=home_env)[0] == 0
     code, out = aib("--remote", "pc2", "open", f"{base}/plugin-select.html", "--session", "rt")
     names = os.path.join(cli_home, "rows.txt")
     with open(names, "w") as file:

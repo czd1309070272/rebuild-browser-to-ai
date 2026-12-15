@@ -2,8 +2,11 @@
 function plan({ input, options }) {
   const index = new Map();
   options.forEach(({ path }, i) => {
-    for (const key of new Set([path, path.split(" / ").pop()])) {
-      index.set(key, index.has(key) ? null : i);
+    index.set(path, index.has(path) ? null : i);
+    const sep = path.lastIndexOf(" / ");
+    if (sep >= 0) {
+      const leaf = path.slice(sep + 3);
+      index.set(leaf, index.has(leaf) ? null : i);
     }
   });
   return input.map(key => index.get(key) ?? null);

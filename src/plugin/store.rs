@@ -152,16 +152,49 @@ impl Store {
             self.active(&m.id)?
         };
         self.db.execute("INSERT INTO versions(id,version,hash,parent) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING",params![m.id,m.version,hash,base]).context("version already has different content")?;
+        let base: String =
+            self.db
+                .query_row("SELECT parent FROM versions WHERE hash=?", [&hash], |row| {
+                    row.get(0)
+                })?;
         self.event(
             &m.id,
             &hash,
             "candidate",
             json!({"version":m.version,"parent":base,"reason":reason}),
         )?;
+        let start = std::time::Instant::now();
         let result = super::planner::verify(pkg);
-        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"suite":"selection-1","sdk":1,"policy":1}))?;
+        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"elapsedMs":start.elapsed().as_millis() as u64,"suite":"selection-1","sdk":1,"policy":1}))?;
         result?;
         Ok(hash)
+    }
+
+    pub fn promote(&mut self, pkg: &Package, base: &str, reason: &str) -> Result<Value> {
+        let m = &pkg.manifest;
+        ensure!(self.active(&m.id)? == base, "stale active version");
+        let prior = self.snapshot(base)?.manifest;
+        let version = |s: &str| {
+            s.split('.')
+                .map(|n| n.parse::<u32>())
+                .collect::<Result<Vec<_>, _>>()
+        };
+        ensure!(
+            version(&m.version)? > version(&prior.version)?,
+            "expected a newer version"
+        );
+        let hash = self.candidate(pkg, Some(&prior.version), reason)?;
+        if !m.permissions.iter().all(|p| prior.permissions.contains(p)) {
+            self.event(
+                &m.id,
+                &hash,
+                "denied",
+                json!({"op":"promote","reason":"permission increase"}),
+            )?;
+            anyhow::bail!("permission increase needs explicit review")
+        }
+        self.change("install", &m.id, &hash)?;
+        self.switch("update", &m.id, &hash, Some(base))
     }
 
     pub fn list(&self) -> Result<Value> {
@@ -171,19 +204,30 @@ impl Store {
     }
 
     pub fn change(&self, op: &str, id: &str, hash: &str) -> Result<Value> {
+        self.switch(op, id, hash, None)
+    }
+
+    fn switch(&self, op: &str, id: &str, hash: &str, base: Option<&str>) -> Result<Value> {
         let old = self.active(id)?;
-        let pkg = self.snapshot(hash)?;
-        ensure!(pkg.manifest.id == id, "wrong plugin");
-        let events = self.events(id)?;
-        ensure!(
-            events
-                .iter()
-                .rev()
-                .find(|e| e["op"] == "test" && e["digest"] == hash)
-                .is_some_and(|e| e["detail"]["pass"] == true),
-            "missing passing report"
-        );
+        // Revocation must work even for damaged snapshots and failed retests.
+        if !matches!(op, "disable" | "remove" | "unpin") {
+            let pkg = self.snapshot(hash)?;
+            ensure!(pkg.manifest.id == id, "wrong plugin");
+            let events = self.events(id)?;
+            ensure!(
+                events
+                    .iter()
+                    .rev()
+                    .find(|e| e["op"] == "test" && e["digest"] == hash)
+                    .is_some_and(|e| e["detail"]["pass"] == true),
+                "missing passing report"
+            );
+        }
         let tx = self.db.unchecked_transaction()?;
+        ensure!(
+            self.active(id)? == old && base.is_none_or(|b| b == old),
+            "active version changed"
+        );
         let pinned: bool = tx
             .query_row("SELECT pinned FROM active WHERE id=?", [id], |r| r.get(0))
             .optional()?

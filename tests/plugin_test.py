@@ -5,6 +5,7 @@ import re
 import time
 from pathlib import Path
 import subprocess
+import sqlite3
 import sys
 import tempfile
 
@@ -27,6 +28,8 @@ with tempfile.TemporaryDirectory() as tmp:
     original = source.read_text(encoding="utf8")
     manifest = root / "sample" / "plugin.json"
     meta = json.loads(manifest.read_text(encoding="utf8"))
+    meta["version"] = "0.1.0"
+    manifest.write_text(json.dumps(meta), encoding="utf8")
     first = cli("test", "sample")["digest"]
     cli("install", "sample", "--digest", "wrong", fail=True)
     cli("install", "sample", "--digest", first)
@@ -84,6 +87,25 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("enable", "sample@0.3.0")
     assert cli("rollback", "sample", "--to", "0.1.0")["after"] == first
     assert cli("history", "sample")[-1]["op"] == "rollback"
-    (root / "home" / "plugins" / "objects" / first).write_text("modified")
+    meta["version"] = "0.4.0"
+    meta["permissions"] = ["selection.read"]
+    manifest.write_text(json.dumps(meta), encoding="utf8")
+    promoted = cli("promote", "sample", "--base", first, "--reason", "narrow permissions")["after"]
+    cli("promote", "sample", "--base", first, "--reason", "stale", fail=True)
+    meta["version"] = "0.5.0"
+    meta["permissions"].append("selection.append")
+    manifest.write_text(json.dumps(meta), encoding="utf8")
+    cli("promote", "sample", "--base", promoted, "--reason", "expanded", fail=True)
+    assert cli("inspect", "sample")["version"] == "0.4.0"
+    assert cli("history", "sample")[-1]["op"] == "denied"
+    (root / "home" / "plugins" / "objects" / promoted).write_text("modified")
     cli("inspect", "sample", fail=True)
+    cli("disable", "sample")
+    assert not cli("discover")
+    conn = sqlite3.connect(root / "home" / "plugins" / "registry.sqlite")
+    conn.execute("UPDATE events SET body='{}' WHERE seq=1")
+    conn.commit()
+    conn.close()
+    cli("history", "sample", fail=True)
+    cli("enable", "sample@0.1.0", fail=True)
 print("ALL PASS")

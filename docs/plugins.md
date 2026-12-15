@@ -11,17 +11,17 @@ $bin = ".\target-dev\release\aib.exe"
 $report = & $bin plugin test plugins/batch-select --reason "initial" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "verification failed" }
 & $bin plugin install plugins/batch-select --digest $report.digest
-& $bin plugin enable batch-select@0.1.0
+& $bin plugin enable batch-select@0.1.1
 & $bin plugin discover --task 批量选择 --component cascader
 & $bin plugin history batch-select
 ```
 
-`test` 运行内置的 200 行与异常样本，校验唯一匹配、同名、重复、禁用与已选项。`--parent 0.1.0` 指定父版本，默认用当前活动版本。请勿在 `--reason` 中写入名单、凭据或其他敏感信息。`report ID@VERSION` 查询测试结果。`diff ID V1 V2` 输出两份快照供比较。`pin ID` 固定当前版本，`unpin ID` 解锁。`rollback ID --to VERSION` 只切换已安装且通过测试的版本。`disable ID` 后可 `remove ID@VERSION`，保留历史。
+`test` 运行内置的 200 行与异常样本，校验唯一匹配、同名、重复、禁用与已选项。`--parent 0.1.0` 指定父版本，默认用当前活动版本。请勿在 `--reason` 中写入名单、凭据或其他敏感信息。`report ID@VERSION` 查询测试结果。`diff ID V1 V2` 显示清单和逐行源码差异。`pin ID` 固定当前版本，`unpin ID` 解锁。`rollback ID --to VERSION` 只切换已安装且通过测试的版本。`disable ID` 后可 `remove ID@VERSION`，保留历史。
 
 ## 插件接口与边界
 
 - 当前只支持 `selection.v1`。清单和单文件 JS 见 [batch-select](../plugins/batch-select)。函数 `plan({input, options})` 接收字符串数组和带 path、disabled 的选项，按每条输入返回零基下标或 null。宿主独立核对匹配关系。插件没有浏览器、网络、模块加载或文件接口。
-- 只有执行和测试才启动 QuickJS 子进程。脚本堆上限 32 MiB、脚本时限 2 秒、进程等待上限 5 秒。该实现面向受信任的本地开发者。工作进程沿用调用者系统身份，未提供独立 OS 沙箱或受保护安装，不运行未知来源的包。
+- 只有执行和测试才启动 QuickJS 子进程。脚本堆上限 32 MiB、脚本时限 2 秒、进程等待上限 5 秒。该实现面向受信任的本地开发者。Windows 工作进程在接收源码前降为低完整性级别，使用 Job Object 限制为单进程、128 MiB 和 10 秒用户 CPU。其他平台目前只有引擎及超时限制。低完整性无法代替独立账户与目录权限隔离，不运行未知来源的包。
 - `AIB_HOME/plugins` 下的 SQLite 记录版本、活动指针和串联摘要事件。`objects/` 以 SHA-256 保存清单和源码。摘要校验能发现意外修改。同身份可写入数据库时仍能重写历史，尚无外部签名检查点和身份认证。审计按本机保存。
 - 管理命令为 CLI 功能。MCP 会话不自动授予插件管理权限。运行器与开发目录分离，编辑草稿不会改变已安装版本。
 
@@ -49,3 +49,22 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 ```
 
 任务 ID 在执行端按插件去重。断线先查状态，取消在下一批开始前生效，已发生的页面变更保留。控制端 audit 可查看回执是否核对成功。级联搜索结果必须覆盖折叠标签中的全部已选项，否则停止并提示检查。UAT 单次测得 200 个完整路径追加 20.638 秒，重复执行新增 0。计时来自执行端，不含登录和预先筛选。
+
+## Agent 迭代与版本晋级
+
+1. 先用 `plugin discover` 查找匹配能力。存在已启用版本时，读取 `plugin list`，记录当前摘要，在工作区编辑候选源码并递增版本。保留作用域与权限。
+2. 运行 `aib plugin promote DIR --base ACTIVE_DIGEST --reason "修复唯一匹配"`。宿主校验版本递增、独立样本、权限不扩大、基线未变和锁定状态。通过后安装并切换。旧任务的记录仍绑定原摘要。
+3. 失败时读取 `report` 和 `history`，用新版本号修复，最多自动重试两次。必要时用 `test --parent VERSION` 指向失败候选。不得替换标准测试、自动解除用户锁定或绕过授权。只有 Agent 负责编写修复，宿主不调用外部模型。
+4. 开发版未强制执行性能晋级门槛。变更匹配策略时请另做同条件性能对照。桌面“插件”页通过同一 CLI 查看、验证和切换本机版本。
+
+## 受控分发
+
+[同步脚本](../scripts/sync-aib-plugin.ps1) 需要独立授权的 Windows SSH 连接、已固定的主机密钥，以及远端用户目录下已安装的 .aib/bin/aib.exe。脚本只复制已在本机安装的清单和 JS，远端重新验证，摘要相同才安装。省略 -Enable 时不切换活动版本。
+
+```powershell
+./scripts/sync-aib-plugin.ps1 -Aib $bin -Folder ./plugins/batch-select -SshConfig "$HOME/.ssh/config" -Peer test-pc -Enable
+```
+
+## 当前限制
+
+开发身份仍可写源码和用户目录。正式受保护安装需单独配置受限身份、只读内核和独立审计存储。当前仅有本地哈希链，无外部签名锚点。版本切换或取消在批次边界停止旧任务，恢复需先回读再发起新任务。级联组件只处理现有筛选结果，不自动遍历虚拟列表或跨站点授予权限。

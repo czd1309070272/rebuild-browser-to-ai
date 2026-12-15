@@ -1,6 +1,6 @@
 {
   "id": "batch-select",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "apiVersion": 1,
   "entry": "main.js",
   "description": "按完整路径或唯一名称追加名单，保留已选项",
