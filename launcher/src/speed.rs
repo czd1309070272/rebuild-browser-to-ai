@@ -31,22 +31,14 @@ impl Speed {
     pub fn show(&mut self, ui: &mut egui::Ui) {
         kit::caption(ui, "操作速度");
         kit::card(ui, |ui| {
+            let presets = [(5, "保守"), (10, "标准"), (20, "快速"), (0, "极速")];
+            if let Some(active) = self.active
+                && !presets.iter().any(|&(rate, _)| rate == active)
+            {
+                ui.colored_label(MUTED, "正在沿用旧版设置，选择档位后生效。");
+            }
             ui.horizontal_wrapped(|ui| {
-                ui.label(kit::bold("本机共享上限", 16.));
-                match self.active {
-                    Some(0) => kit::pill(ui, "不限速", WARN),
-                    Some(v) => kit::pill(ui, &format!("每秒 {v} 次"), GOOD),
-                    None => kit::pill(ui, "设置异常", BAD),
-                }
-            });
-            ui.add_space(6.);
-            ui.horizontal_wrapped(|ui| {
-                for (rate, name) in [
-                    (5, "保守 · 5"),
-                    (10, "标准 · 10"),
-                    (20, "快速 · 20"),
-                    (0, "极速"),
-                ] {
+                for (rate, name) in presets {
                     let button = if self.active == Some(rate) {
                         kit::btn_primary(ui, name)
                     } else {
@@ -60,7 +52,7 @@ impl Speed {
             if let Some(error) = &self.error {
                 ui.colored_label(BAD, error);
             }
-            ui.colored_label(MUTED, "批量选择逐项计数，读取和截图不限速。远程任务按执行电脑的档位运行。");
+            ui.colored_label(MUTED, "本机所有会话共用。远程任务按执行电脑的档位运行。");
         });
     }
 }
