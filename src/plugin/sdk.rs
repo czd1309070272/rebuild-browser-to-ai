@@ -166,6 +166,10 @@ impl<'a> Gate<'a> {
         );
         let limit = if raw["kind"] == "cascader" { 8 } else { 20 };
         ensure!(indices.len() <= limit, "oversized selection batch");
+        let lease = crate::pace::acquire().await?;
+        self.check()?;
+        self.scope(scope)?;
+        let indices = if lease.is_some() { &indices[..1] } else { indices };
         let reply = self.session.selection(self.target, raw, indices).await?;
         let attempted = reply["attempted"].as_u64().context("missing batch receipt")?;
         ensure!((1..=indices.len() as u64).contains(&attempted), "invalid batch receipt");

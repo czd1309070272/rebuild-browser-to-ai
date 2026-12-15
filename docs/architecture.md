@@ -4,6 +4,12 @@
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
+## 执行端限速
+
+启动器 `launcher/src/speed.rs` 与内核共用 `src/pace_config.rs`。启动器原子替换 `AIB_HOME/speed.json`，默认目录为用户目录下的 `.aib`。缺省每秒 10 次，0 为极速，配置损坏会拒绝受控操作，可从启动器重新选档。不同数据目录独立。限速不构成针对同权限文件修改者或任意脚本的安全边界。
+
+`src/pace.rs` 在 `speed.clock` 上使用跨进程独占锁，记录上次操作时间。等待期间释放锁并重读设置，不积累突发额度。经 `session/input.rs`、`session/nav.rs` 的滚动和 `plugin/sdk.rs` 的追加在执行端计费，新增输入路径也需接入。一次逻辑操作的底层事件共用一次许可，避免嵌套获取。极速档已发出的批次不会中断。
+
 ## 批量选择的执行边界
 
 `plugin/run.rs` 负责动态批次、回读与审计，`plugin/sdk.rs` 在执行机复查授权并限制批量大小。`session/selection.js` 在当前控件上核对状态并返回已尝试的数量，`session/selection.rs` 等待浏览器返回。插件只提供匹配计划，执行成功以宿主回读的完整名单为准。`plugin/store.rs` 写入事件时先获取 SQLite 写事务，再读取审计链头，避免并发查询更新校验游标时发生锁升级冲突。

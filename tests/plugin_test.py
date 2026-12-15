@@ -23,6 +23,9 @@ def cli(*args, fail=False):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     env = dict(os.environ, AIB_HOME=str(root / "home"))
+    speed = root / "home" / "speed.json"
+    speed.parent.mkdir()
+    speed.write_text('{"perSecond":0}')
     payload = ["function plan({input}){return [input[0].length]}", {"input":["a\u2028b\u2029c"]}]
     output = subprocess.check_output([exe, "__plugin_worker"], env=env,
                                      input=json.dumps(payload, ensure_ascii=False).encode())
@@ -94,9 +97,15 @@ with tempfile.TemporaryDirectory() as tmp:
         page("type", target, "Team")
         names.write_text("Team / One\nTeam / Two\nTeam / Three", encoding="utf8")
         cmd[3] = target
+        speed.write_text('{"perSecond":2}')
         grant(cli(*cmd, "--preview"), "T3")
+        started = time.monotonic()
         result = cli(*cmd, "--apply", "--task-id", "T3")
         assert result["added"] == 3, result
+        assert time.monotonic() - started >= 1
+        events = cli("audit", "sample", "--task", "T3")
+        assert [e["detail"]["verified"] for e in events if e["op"] == "batch"] == [1, 2, 3]
+        speed.write_text('{"perSecond":0}')
         for mode in ["transient", "lost", "duplicate", "ambiguous", "tags", "late", "drift"]:
             success = mode in ("transient", "late")
             text = page("open", base + "/plugin-cascader.html?" + mode)
@@ -115,6 +124,11 @@ with tempfile.TemporaryDirectory() as tmp:
         cmd[3] = re.search(r"\[(\d+) input", text).group(1)
         page("type", cmd[3], "Team")
         names.write_text("\n".join(f"Team / {i}" for i in range(263)), encoding="utf8")
+        speed.write_text('{"perSecond":2}')
+        grant(cli(*cmd, "--preview"), "overbudget")
+        cli(*cmd, "--apply", "--task-id", "overbudget", fail=True)
+        assert not any(e["op"] == "batch" for e in cli("audit", "sample", "--task", "overbudget"))
+        speed.write_text('{"perSecond":0}')
         grant(cli(*cmd, "--preview"), "bulk")
         result = cli(*cmd, "--apply", "--task-id", "bulk")
         assert result["added"] == result["selected"] == 263 and not result["skipped"]

@@ -134,6 +134,7 @@ impl Session {
     /// control). `(x, y)` are CSS px from the top-left of the viewport, or, with an element `id`, from
     /// the top-left of that element. Returns where the click landed in viewport px.
     pub async fn click_at(&mut self, x: f64, y: f64, id: Option<u32>) -> Result<(f64, f64)> {
+        let lease = crate::pace::acquire().await?;
         let (px, py) = match id {
             Some(id) => {
                 let [bx, by, w, h] = self
@@ -157,6 +158,7 @@ impl Session {
         let mut ev = self.cdp().subscribe();
         self.click_point(px, py).await?;
         self.last_click = Some((px, py));
+        drop(lease);
         self.after_action(&mut ev).await;
         Ok((px, py))
     }
@@ -176,6 +178,7 @@ impl Session {
     }
 
     pub(super) async fn do_click(&self, bid: i64) -> Result<()> {
+        let _lease = crate::pace::acquire().await?;
         let _ = self
             .cdp()
             .send("DOM.scrollIntoViewIfNeeded", json!({"backendNodeId": bid}), self.s())
@@ -214,6 +217,7 @@ impl Session {
         let mut ev = self.cdp().subscribe();
         let note = self.do_type(id, bid, text, !submit).await?;
         if submit {
+            let _lease = crate::pace::acquire().await?;
             for ty in ["keyDown", "keyUp"] {
                 self.cdp()
                     .send(
@@ -233,6 +237,7 @@ impl Session {
     /// Press a key or a chord ("Enter", "ArrowDown", "Control+a", "Shift+Tab") on the element with
     /// the focus, or on element `id` after focusing it.
     pub async fn press_key(&mut self, id: Option<u32>, spec: &str) -> Result<()> {
+        let lease = crate::pace::acquire().await?;
         let (key, code, vk, text, mods) = parse_key(spec)?;
         let mut ev = self.cdp().subscribe();
         if let Some(id) = id {
@@ -264,6 +269,7 @@ impl Session {
         self.cdp()
             .send("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": key, "code": code, "windowsVirtualKeyCode": vk, "modifiers": mods}), self.s())
             .await?;
+        drop(lease);
         self.after_action(&mut ev).await;
         Ok(())
     }
@@ -272,6 +278,7 @@ impl Session {
     /// page scripts see typing); date / time / colour / range pickers get their value set the way
     /// a picker would, since they take no typed text.
     async fn do_type(&self, id: u32, bid: i64, text: &str, watch: bool) -> Result<Option<String>> {
+        let lease = crate::pace::acquire().await?;
         let how = self.call_on(bid, PREPARE_JS, json!([])).await?;
         match how.as_str().unwrap_or("text") {
             "file" => bail!("element {id} is a file input: use upload with a file path"),
@@ -303,6 +310,7 @@ impl Session {
         // select existing content (inputs, textareas, editable regions) so the text replaces it
         let selected = self.call_result(bid, include_str!("select_all.js"), json!([{"value":watch}]), false, false).await?;
         let inserted = self.insert_text(text).await;
+        drop(lease);
         let Some(handle) = selected["objectId"].as_str() else {
             return inserted.map(|_| None);
         };
@@ -347,6 +355,7 @@ impl Session {
     }
 
     pub(super) async fn do_select(&self, id: u32, bid: i64, value: &str) -> Result<()> {
+        let _lease = crate::pace::acquire().await?;
         // a multiple select takes several values separated by "|"
         let ok = self
             .call_on(
@@ -381,6 +390,7 @@ impl Session {
     /// gets them set; an area that only takes dropped files gets them dropped on it, the way a
     /// user drags them in.
     pub(super) async fn do_upload(&self, id: u32, bid: i64, paths: &[String]) -> Result<()> {
+        let _lease = crate::pace::acquire().await?;
         let mut abs = Vec::new();
         for p in paths {
             let pb = std::path::Path::new(p);
@@ -519,11 +529,18 @@ const c=this.matches('[role=combobox]')?this:this.querySelector('[role=combobox]
             at = self.find_option(bid, value, Duration::from_millis(wait)).await;
         }
         if at.is_none() && may_open && typeable {
+            let lease = crate::pace::acquire().await?;
             if self.call_on(bid, TYPE_TARGET_JS, json!([{"value": true}])).await? == Value::Bool(true) {
                 self.cdp().send("Input.insertText", json!({"text": value}), self.s()).await?;
+                drop(lease);
                 settle(self.cdp(), self.s()).await;
                 at = self.find_option(bid, value, Duration::from_millis(2500)).await;
             }
+        }
+        let lease = crate::pace::acquire().await?;
+        if lease.is_some() && at.is_some() {
+            // Coordinates may have moved while another session held the lease.
+            at = self.find_option(bid, value, Duration::ZERO).await;
         }
         let Some((x, y)) = at else {
             for ty in ["keyDown", "keyUp"] {
@@ -543,6 +560,7 @@ const c=this.matches('[role=combobox]')?this:this.querySelector('[role=combobox]
                 )
                 .await?;
         }
+        drop(lease);
         settle(self.cdp(), self.s()).await;
         Ok(())
     }

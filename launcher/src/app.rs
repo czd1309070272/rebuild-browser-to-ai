@@ -68,6 +68,7 @@ pub struct App {
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     cfg: Config,
+    speed: crate::speed::Speed,
     tab: Tab,
     plugins: crate::plugins::Panel,
     sessions: Vec<Sess>,
@@ -122,6 +123,7 @@ impl App {
             tx,
             rx,
             cfg: Config::load(),
+            speed: crate::speed::Speed::load(),
             tab: Tab::Sessions,
             plugins: Default::default(),
             sessions: Vec::new(),
@@ -766,7 +768,8 @@ impl App {
     }
 
     fn options_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "选项", "改动对之后新建的会话生效，已在运行的不变。");
+        kit::page_title(ui, "选项", "速度从下一次操作起生效，其余选项对新会话生效。");
+        self.speed.show(ui);
         let before = self.cfg.clone();
         let c = &mut self.cfg;
 

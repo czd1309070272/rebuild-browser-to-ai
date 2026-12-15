@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// Where aib keeps sessions and evidence: `AIB_HOME`, or `.aib` in the user's folder (see aib's own
 /// `home.rs`: a packaged app's writes under %LOCALAPPDATA% are redirected, so that is not used).
-fn local_root() -> PathBuf {
+pub(crate) fn local_root() -> PathBuf {
     if let Some(h) = std::env::var_os("AIB_HOME").filter(|h| !h.is_empty()) {
         return PathBuf::from(h);
     }

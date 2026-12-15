@@ -129,6 +129,12 @@ async fn apply_selection(
         .collect::<Vec<_>>();
     let n = pending.len();
     if apply {
+        // Leave headroom before the CLI's 130 s reply deadline. Refuse impossible
+        // jobs before touching the page and bound subsequent live slowdowns.
+        let rate = crate::pace_config::read(&crate::home::root())?;
+        ensure!(rate == 0 || n.saturating_sub(1) < rate as usize * 120,
+            "selection exceeds action time budget at this speed; split the list and preview again");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(120);
         let mut batch = if custom { 1 } else { 20 };
         while !pending.is_empty() {
             let current: Snapshot = serde_json::from_value(raw.clone())?;
@@ -144,7 +150,8 @@ async fn apply_selection(
                 ensure!(hits.len() == 1 && !hits[0].1.disabled, "option changed");
                 indices.push(hits[0].0);
             }
-            let attempted = gate.append(&scope, &raw, &indices).await?;
+            let attempted = tokio::time::timeout_at(deadline, gate.append(&scope, &raw, &indices))
+                .await.context("selection time budget exhausted; review page and audit before resuming")??;
             expected.extend(pending.drain(..attempted));
             expected.sort();
             let mut matched = false;

@@ -12,6 +12,7 @@ const MAX_ELEMENTS: usize = 150_000;
 impl Session {
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
+        let lease = crate::pace::acquire().await?;
         let before_top = self.viewport().await.0;
         match dir {
             "top" => {
@@ -38,6 +39,7 @@ impl Session {
             }
             _ => bail!("direction must be down, up, top or bottom"),
         }
+        drop(lease);
         // let scroll handlers fire and any lazy content start loading (observers, debounced
         // handlers, a slow answer), then wait for it to land. A scroll that moved nothing (already
         // at the end) triggers nothing: no waiting.

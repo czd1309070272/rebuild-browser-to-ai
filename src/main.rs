@@ -7,6 +7,8 @@ mod cli;
 mod dev;
 mod evidence;
 mod home;
+mod pace;
+mod pace_config;
 mod mcp;
 mod plugin;
 mod reform;

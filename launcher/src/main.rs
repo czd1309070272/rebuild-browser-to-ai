@@ -7,6 +7,9 @@
 mod app;
 mod config;
 mod files;
+#[path = "../../src/pace_config.rs"]
+mod pace_config;
+mod speed;
 mod kit;
 mod run;
 mod plugins;

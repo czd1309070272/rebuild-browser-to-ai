@@ -51,6 +51,8 @@
 !/tests/plugin-cascader.html
 !/tests/plugin_baseline.py
 !/tests/plugin_test.py
+!/tests/speed_test.py
+!/tests/speed.html
 !/tests/plugin_sdk.py
 !/tests/plugin_journey.py
 !/tests/plugin_evolution.py
