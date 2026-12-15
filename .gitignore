@@ -51,4 +51,5 @@
 !/tests/plugin-cascader.html
 !/tests/plugin_baseline.py
 !/tests/plugin_test.py
+!/tests/plugin_sdk.py
 !/tests/plugin_audit_test.py

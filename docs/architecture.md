@@ -38,7 +38,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
 ├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源
 ├── src/
-│   ├── plugin/                     package 清单、planner 计算与复核、policy 设备与任务授权、run 执行、store 版本与审计
+│   ├── plugin/                     sdk 原语注册与授权入口、package 清单、planner 计算与复核、policy 设备与任务授权、run 执行、store 版本与审计
 │   ├── main.rs                     程序入口
 │   ├── cli/
 │   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由

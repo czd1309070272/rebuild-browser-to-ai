@@ -86,17 +86,8 @@ impl Package {
                     .all(|v| v.parse::<u32>().is_ok_and(|n| n.to_string() == v)),
             "invalid id or version"
         );
-        ensure!(
-            m.api_version == 1 && m.entry == "main.js" && m.requires == ["selection.v1"],
-            "unsupported_capability"
-        );
-        ensure!(
-            m.permissions
-                .iter()
-                .all(|s| matches!(s.as_str(), "selection.read" | "selection.append"))
-                && m.permissions.iter().any(|s| s == "selection.read"),
-            "unsupported permission"
-        );
+        ensure!(m.entry == "main.js", "unsupported entry");
+        super::sdk::resolve(m)?;
         ensure!(
             self.source.len() <= 128 * 1024 && m.description.len() <= 512,
             "package too large"

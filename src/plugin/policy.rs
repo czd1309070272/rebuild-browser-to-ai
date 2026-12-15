@@ -14,7 +14,14 @@ struct Rule {
     permissions: Vec<String>,
 }
 
-pub fn authorize(id: &str, name: &str, page: &Value, count: usize, apply: bool) -> Result<()> {
+pub fn authorize(
+    id: &str,
+    name: &str,
+    page: &Value,
+    count: usize,
+    read: &str,
+    write: Option<&str>,
+) -> Result<()> {
     let path = crate::home::root().join("plugins/policy.json");
     let rules: Vec<Rule> = serde_json::from_slice(
         &std::fs::read(path).context("missing execution device plugins/policy.json")?,
@@ -26,14 +33,14 @@ pub fn authorize(id: &str, name: &str, page: &Value, count: usize, apply: bool) 
                 && r.session == name
                 && r.origin == origin
                 && count <= r.max_rows
-                && r.permissions.iter().any(|p| p == "selection.read")
-                && (!apply || r.permissions.iter().any(|p| p == "selection.append"))),
+                && r.permissions.iter().any(|p| p == read)
+                && write.is_none_or(|w| r.permissions.iter().any(|p| p == w))),
         "device policy denied this session, origin, operation or row count"
     );
     Ok(())
 }
 
-fn fresh(event: &Value) -> bool {
+pub fn fresh(event: &Value) -> bool {
     event["time_ms"]
         .as_u64()
         .and_then(|t| crate::audit::now_ms().checked_sub(t))
@@ -67,7 +74,7 @@ pub fn grant(db: &Store, id: &str, preview: &str, task: &str) -> Result<Value> {
     Ok(detail)
 }
 
-pub fn approval(events: &[Value], hash: &str, task: &str) -> Result<String> {
+pub fn approval(events: &[Value], hash: &str, task: &str) -> Result<Value> {
     let event = events
         .iter()
         .rev()
@@ -78,8 +85,5 @@ pub fn approval(events: &[Value], hash: &str, task: &str) -> Result<String> {
                 && fresh(e)
         })
         .context("missing or expired task grant on execution device")?;
-    Ok(event["detail"]["scopeDigest"]
-        .as_str()
-        .context("invalid grant")?
-        .to_owned())
+    Ok(event.clone())
 }

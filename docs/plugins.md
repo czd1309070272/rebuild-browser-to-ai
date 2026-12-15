@@ -1,4 +1,4 @@
-# 选择插件开发指南
+# AIB 插件开发指南
 
 [设计与验收目标](plugin-architecture.md) · [系统架构](architecture.md)
 
@@ -24,7 +24,10 @@ if ($LASTEXITCODE) { throw "verification failed" }
 
 ## 插件接口与边界
 
-- 当前只支持 `selection.v1`。清单和单文件 JS 见 [batch-select](../plugins/batch-select)。函数 `plan({input, options})` 接收字符串数组和带 path、disabled 的选项，按每条输入返回零基下标或 null。宿主独立核对匹配关系。插件没有浏览器、网络、模块加载或文件接口。
+运行 `aib plugin capabilities` 查询本机 API 版本、原语及权限。API 1 每包声明一项 `requires`，未登记的能力或版本会被拒绝。所有插件通过执行机的统一入口核对清单、实际会话、源和设备策略。追加操作另需预览授权，每批复查版本、取消状态、授权时效和目标。插件只能在已有原语范围内扩展策略。
+
+- `records.v1` 是只读文本筛选接口。参考 [filter-lines](../plugins/filter-lines)，声明 `records.read`。对指定可见非编辑元素的 innerText 分行、去空白，最多 65536 字符、1000 行，策略 maxRows 同时限制输入与记录数。用 `plan({input, records})` 返回不重复的零基下标，输入 `*` 时按原序返回全部。运行时仅用预览，结果 records 由宿主从原行提取，不写入插件审计摘要。只在允许读取目标文字的站点开放此权限。
+- `selection.v1` 支持选择追加。清单和单文件 JS 见 [batch-select](../plugins/batch-select)。函数 `plan({input, options})` 接收字符串数组和带 path、disabled 的选项，按每条输入返回零基下标或 null。宿主独立核对匹配关系。插件没有浏览器、网络、模块加载或文件接口。
 - 只有执行和测试才启动 QuickJS 子进程。脚本堆上限 32 MiB、脚本时限 2 秒、进程等待上限 5 秒。该实现面向受信任的本地开发者。Windows 工作进程在接收源码前降为低完整性级别，使用 Job Object 限制为单进程、128 MiB 和 10 秒用户 CPU。其他平台目前只有引擎及超时限制。低完整性无法代替独立账户与目录权限隔离，不运行未知来源的包。
 - `AIB_HOME/plugins` 下的 SQLite 记录版本、活动指针和串联摘要事件。`objects/` 以 SHA-256 保存清单和源码。摘要校验能发现意外修改。同身份可写入数据库时仍能重写历史，需借助独立签名检查点核验历史。当前不认证 Agent 自报名称。审计按本机保存。
 - 管理命令为 CLI 功能。MCP 会话不自动授予插件管理权限。运行器与开发目录分离，编辑草稿不会改变已安装版本。

@@ -48,10 +48,27 @@ pub fn worker() -> Result<()> {
 }
 
 fn compute(pkg: &Package, input: &[String], snapshot: &Snapshot) -> Result<Vec<Option<usize>>> {
-    let bytes = serde_json::to_vec(&(
-        &pkg.source,
-        json!({"input":input,"options":snapshot.options}),
-    ))?;
+    invoke(pkg, json!({"input":input,"options":snapshot.options}))
+}
+
+pub fn records(pkg: &Package, input: &[String], rows: &[String]) -> Result<Vec<String>> {
+    let choices = invoke(pkg, json!({"input":input,"records":rows}))?;
+    let mut seen = std::collections::HashSet::new();
+    choices
+        .into_iter()
+        .map(|index| {
+            let i = index.context("missing record index")?;
+            ensure!(
+                seen.insert(i) && i < rows.len(),
+                "duplicate or invalid record index"
+            );
+            Ok(rows[i].clone())
+        })
+        .collect()
+}
+
+fn invoke(pkg: &Package, data: serde_json::Value) -> Result<Vec<Option<usize>>> {
+    let bytes = serde_json::to_vec(&(&pkg.source, data))?;
     ensure!(bytes.len() < 4 * 1024 * 1024, "snapshot too large");
     let mut cmd = Command::new(std::env::current_exe()?);
     cmd.arg("__plugin_worker")
@@ -139,6 +156,14 @@ pub fn plan(pkg: &Package, input: &[String], snapshot: &Snapshot) -> Result<Plan
 }
 
 pub fn verify(pkg: &Package) -> Result<()> {
+    if super::sdk::resolve(&pkg.manifest)?.kind == super::sdk::Kind::Records {
+        let rows = ["North".to_string(), "South".to_string()];
+        ensure!(
+            records(pkg, &["*".into()], &rows)? == rows,
+            "records wildcard fixture"
+        );
+        return Ok(());
+    }
     let mut options: Vec<_> = (1..=200)
         .map(|i| OptionRow {
             path: format!("Team / Member{i}"),

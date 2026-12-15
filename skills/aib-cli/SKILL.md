@@ -146,5 +146,7 @@ aib visual-diff home [--save]        需要 AIB_VISION=1
 
 ## Selection plugins
 Use `aib plugin discover --task TEXT` for matching enabled local planners. See `aib plugin help` for lifecycle commands. Only test and install trusted code. Discovery does not authorize browser changes.
+Check `aib plugin capabilities` before planning. records.v1 reads visible lines of one authorized target with records.read, preview only. Never use --apply for read-only capabilities.
+
 Use `aib plugin run ID --target N --file PATH --preview` before applying an authorized list. The execution device must allow the plugin, session, origin and row count in plugins/policy.json. After operator review, run `aib plugin grant ID --preview-id PREVIEW --task-id TASK` locally on that device and use the same TASK with --apply. Read back the actual selection after changes.
 When iterating on an authorized trusted selection plugin, edit a separate candidate, increment its version and use `plugin promote DIR --base DIGEST --reason TEXT`. Inspect failure reports before retrying (at most twice). Never self-approve an increased permission digest or disable and re-enable to avoid review. Never change core tests, unlock versions, or increase permissions as a workaround.

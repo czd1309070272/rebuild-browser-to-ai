@@ -4,6 +4,16 @@ function (expected, additions) {
   if (!this.isConnected || this.matches(':disabled')) return reject('stale or disabled control');
   const page = {origin:location.origin,url:location.href,epoch:performance.timeOrigin};
   if (expected === 'context') return page;
+  if (expected === 'records') {
+    if (!this.getClientRects().length || getComputedStyle(this).visibility !== 'visible' ||
+        this.matches('input,textarea,select,[contenteditable]') || this.isContentEditable)
+      return reject('expected visible non-editable text');
+    const text = this.innerText;
+    if (typeof text !== 'string' || text.length > 65536) return reject('invalid or oversized text');
+    const records = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (records.length > 1000) return reject('too many records');
+    return {...page, records};
+  }
   const native = this.matches('select[multiple]');
   const root = this.closest('.el-cascader');
   if (!native && !root) return reject('unsupported control');

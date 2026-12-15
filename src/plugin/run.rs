@@ -35,15 +35,6 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
     );
     let pkg = db.snapshot(&hash)?;
     ensure!(pkg.manifest.id == id, "identity mismatch");
-    ensure!(
-        !apply
-            || pkg
-                .manifest
-                .permissions
-                .iter()
-                .any(|s| s == "selection.append"),
-        "permission denied"
-    );
     let events = db.evidence(id, &hash, Some(task), None)?;
     ensure!(
         events
@@ -57,11 +48,6 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         !events.iter().any(|e| e["detail"]["task"] == task),
         "duplicate task, query audit"
     );
-    let approval = if apply {
-        Some(super::policy::approval(&events, &hash, task)?)
-    } else {
-        None
-    };
     db.event(
         id,
         &hash,
@@ -69,10 +55,22 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         json!({"task":task,"count":input.len(),"apply":apply}),
     )?;
     let started = std::time::Instant::now();
-    let result = apply_selection(
-        session, name, approval, target, &pkg, &db, &hash, task, &input, apply,
-    )
-    .await;
+    let result:Result<Value>=async{
+        let gate=super::sdk::Gate::open(session,&db,&pkg.manifest,name,&hash,task,target,input.len(),apply,&events).await?;
+        let raw=gate.read(false).await?;
+        match gate.kind() {
+            super::sdk::Kind::Selection=>apply_selection(&gate,raw,name,target,&pkg,&db,&hash,task,&input,apply).await,
+            super::sdk::Kind::Records=>{
+                let rows:Vec<String>=serde_json::from_value(raw["records"].clone())?;
+                let matches=planner::records(&pkg,&input,&rows)?;
+                Ok(json!({"task":task,"digest":hash,"matched":matches.len(),"records":matches,"preview":true}))
+            }
+        }
+    }.await;
+    let mut summary = result.as_ref().ok().cloned().unwrap_or(Value::Null);
+    if let Some(o) = summary.as_object_mut() {
+        o.remove("records");
+    }
     let elapsed = started.elapsed().as_millis() as u64;
     let phase = if result.is_ok() {
         "run.end"
@@ -83,15 +81,15 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         id,
         &hash,
         phase,
-        json!({"task":task,"elapsedMs":elapsed,"summary":result.as_ref().ok()}),
+        json!({"task":task,"elapsedMs":elapsed,"summary":summary}),
     )?;
     result
 }
 
 async fn apply_selection(
-    session: &Session,
+    gate: &super::sdk::Gate<'_>,
+    mut raw: Value,
     name: &str,
-    approval: Option<String>,
     target: u32,
     pkg: &super::package::Package,
     db: &Store,
@@ -101,15 +99,6 @@ async fn apply_selection(
     apply: bool,
 ) -> Result<Value> {
     let id = &pkg.manifest.id;
-    let page = session.selection(target, &json!("context"), &[]).await?;
-    super::policy::authorize(id, name, &page, input.len(), apply)?;
-    let mut raw = session.selection(target, &Value::Null, &[]).await?;
-    ensure!(
-        ["origin", "url", "epoch", "backend"]
-            .iter()
-            .all(|&k| page[k] == raw[k]),
-        "page changed"
-    );
     let snapshot: Snapshot = serde_json::from_value(raw.clone())?;
     let custom = raw["kind"] == "cascader";
     if custom {
@@ -129,10 +118,7 @@ async fn apply_selection(
         plan.indices
     ]))?);
     if apply {
-        ensure!(
-            approval.as_deref() == Some(scope.as_str()),
-            "preview scope changed"
-        );
+        gate.scope(&scope)?;
     }
     let mut expected = snapshot.selected.clone();
     expected.sort();
@@ -144,9 +130,6 @@ async fn apply_selection(
     let n = pending.len();
     if apply {
         while !pending.is_empty() {
-            super::policy::authorize(id, name, &page, input.len(), true)?;
-            ensure!(db.active(id)? == hash, "plugin changed or disabled");
-            ensure!(!db.cancelled(id, task)?, "task cancelled");
             let current: Snapshot = serde_json::from_value(raw.clone())?;
             let k = pending.len().min(if custom { 1 } else { 20 });
             let mut indices = vec![];
@@ -160,7 +143,7 @@ async fn apply_selection(
                 ensure!(hits.len() == 1 && !hits[0].1.disabled, "option changed");
                 indices.push(hits[0].0);
             }
-            session.selection(target, &raw, &indices).await?;
+            gate.append(&scope, &raw, &indices).await?;
             expected.extend(pending.drain(..k));
             expected.sort();
             let mut matched = false;
@@ -168,17 +151,10 @@ async fn apply_selection(
                 if custom {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
-                let mode = if custom { json!("verify") } else { Value::Null };
-                raw = session.selection(target, &mode, &[]).await?;
+                raw = gate.read(custom).await?;
                 if custom && raw["retry"] == true {
                     continue;
                 }
-                ensure!(
-                    raw["url"] == page["url"]
-                        && raw["backend"] == page["backend"]
-                        && raw["epoch"] == page["epoch"],
-                    "lost page"
-                );
                 let mut actual: Vec<String> = serde_json::from_value(raw["selected"].clone())?;
                 actual.sort();
                 if actual == expected && (!custom || pending.is_empty() || raw["ready"] == true) {

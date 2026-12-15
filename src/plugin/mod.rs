@@ -5,6 +5,7 @@ mod package;
 mod planner;
 mod policy;
 pub mod run;
+mod sdk;
 mod store;
 use anyhow::{Context, Result, ensure};
 use package::{Package, digest};
@@ -15,6 +16,7 @@ use store::Store;
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
+aib plugin capabilities
 aib plugin grant <id> --preview-id ID --task-id ID
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
@@ -38,6 +40,7 @@ pub fn command(args: &[String]) -> Result<Value> {
     let id = key.split('@').next().unwrap_or("");
     let mut db = Store::open()?;
     match op {
+        "capabilities" => Ok(json!({"apiVersion":1,"operations":sdk::REGISTRY})),
         "grant" => policy::grant(
             &db,
             key,

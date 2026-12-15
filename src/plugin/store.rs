@@ -144,7 +144,7 @@ impl Store {
         )?;
         let start = std::time::Instant::now();
         let result = super::planner::verify(pkg);
-        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"elapsedMs":start.elapsed().as_millis() as u64,"suite":"selection-1","sdk":1,"policy":1}))?;
+        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"elapsedMs":start.elapsed().as_millis() as u64,"suite":m.requires[0],"sdk":1,"policy":1}))?;
         result?;
         Ok(hash)
     }

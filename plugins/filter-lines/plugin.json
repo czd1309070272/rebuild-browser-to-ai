@@ -1,0 +1,10 @@
+{
+  "id": "filter-lines",
+  "version": "0.1.0",
+  "entry": "main.js",
+  "apiVersion": 1,
+  "description": "Filter visible lines by literal substring",
+  "permissions": ["records.read"],
+  "requires": ["records.v1"],
+  "activation": {"tasks": ["filter lines", "筛选文本"], "components": ["table","button","link"]}
+}

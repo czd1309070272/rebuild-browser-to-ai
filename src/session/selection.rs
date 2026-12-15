@@ -7,6 +7,9 @@ impl Session {
         indices: &[usize],
     ) -> Result<Value> {
         let bid = self.backend(id)?;
+        if expected.is_object() && expected["backend"] != bid {
+            anyhow::bail!("target changed");
+        }
         let mut v = self
             .call_on(
                 bid,
