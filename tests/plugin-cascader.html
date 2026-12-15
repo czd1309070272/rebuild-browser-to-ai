@@ -9,7 +9,9 @@
 <script>
 const search = document.querySelector('input');
 const panel = document.querySelector('ul');
-for (const name of ['One', 'Two', 'Three']) {
+const mode = location.search.slice(1);
+const names = mode === 'slow' ? Array.from({length:20}, (_,i)=>String(i)) : ['One', 'Two', 'Three'];
+for (const name of names) {
   const item = document.createElement('li');
   item.className = 'el-cascader__suggestion-item';
   item.textContent = 'Team / ' + name;
@@ -20,7 +22,22 @@ for (const name of ['One', 'Two', 'Three']) {
     tag.textContent = item.textContent;
     document.querySelector('.el-cascader__tags').append(tag);
     const tags = document.querySelector('.el-cascader__tags');
-    if (tags.children.length === 3) tag.textContent = '+ 1';
+    if (tags.children.length === 3 && mode !== 'slow') {
+      tag.textContent = '+ 1';
+      if (mode === 'duplicate') panel.append(item.cloneNode(true));
+      if (mode === 'ambiguous') {
+        const clone = item.cloneNode(true);
+        clone.classList.remove('is-checked');
+        panel.append(clone);
+      }
+      if (mode === 'tags') tags.children[1].textContent = tags.children[0].textContent;
+      search.blur();
+    }
+    if (tags.children.length === 1 && ['transient','lost'].includes(mode)) {
+      search.blur();
+      panel.hidden = true;
+      if (mode === 'transient') setTimeout(() => { panel.hidden = false; search.focus(); }, 180);
+    }
     search.value = ' ';
   };
   panel.append(item);

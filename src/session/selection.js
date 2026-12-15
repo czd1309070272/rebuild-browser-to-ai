@@ -20,27 +20,36 @@ function (expected, additions) {
     const collapse = selected.at(-1)?.match(/^\+\s*(\d+)$/);
     if (collapse) selected.pop();
     if (selected.some(s => !s || /^\+\s*\d/.test(s))) return reject('incomplete tags');
-    if (!collapse && expected === 'verify') return {selected, ...page};
+    if (new Set(selected).size !== selected.length) return reject('duplicate selected paths');
+    const reading = expected === 'verify';
     const search = root.querySelector('input.el-cascader__search-input');
     // Element Plus resets the filter to a space after each pick, retaining the visible list.
-    if (!search || search !== document.activeElement)
+    const focused = search && search === document.activeElement;
+    if (!reading && !focused)
       return reject('focus the cascader search field and type a filter first');
     const lists = [...document.querySelectorAll('.el-cascader__suggestion-panel')]
       .filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
-    if (lists.length !== 1) return reject('expected one visible search result list');
+    if (reading && lists.length === 0 && !collapse) return {selected, ...page, ready:false};
+    if (lists.length !== 1) return reading && !lists.length ? {retry:true} : reject('expected one visible search result list');
     nodes = [...lists[0].querySelectorAll('.el-cascader__suggestion-item')];
-    if (!nodes.length) return reject('wait for search results');
+    if (!nodes.length) return reading ? {retry:true} : reject('wait for search results');
     options = nodes.map(n => ({path:norm(n.textContent), disabled:n.matches('.is-disabled,[aria-disabled=true]')}));
+    const counts = new Map();
+    for (const {path} of options) counts.set(path, (counts.get(path) || 0) + 1);
+    if (selected.some(s => counts.get(s) > 1)) return reject('ambiguous selected path');
     if (collapse) {
       // Trust a filtered view only if it accounts for every tag, including the hidden count.
       const checked = nodes.filter(n => n.matches('.is-checked,[aria-selected=true],[aria-checked=true]'))
         .map(n => norm(n.textContent));
-      if (new Set(checked).size !== selected.length + Number(collapse[1]) ||
+      if (!Number(collapse[1]) || new Set(checked).size !== checked.length ||
+          checked.some(path => !path || counts.get(path) !== 1))
+        return reject('ambiguous collapsed paths');
+      if (checked.length !== selected.length + Number(collapse[1]) ||
           !selected.every(label => checked.includes(label)))
-        return reject('incomplete tags: visible list does not cover all selected paths');
+        return reading ? {retry:true} : reject('incomplete tags: visible list does not cover all selected paths');
       selected = checked;
-      if (expected === 'verify') return {selected, ...page};
     }
+    if (reading) return {selected, options, kind:'cascader', ...page, ready:!!focused};
   }
   const snap = {options,selected,kind:native?'multi-select':'cascader',...page};
   if (!expected) return snap;

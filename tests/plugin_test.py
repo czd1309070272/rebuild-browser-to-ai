@@ -93,6 +93,16 @@ with tempfile.TemporaryDirectory() as tmp:
         grant(cli(*cmd, "--preview"), "T3")
         result = cli(*cmd, "--apply", "--task-id", "T3")
         assert result["added"] == 3, result
+        for mode in ["transient", "lost", "duplicate", "ambiguous", "tags"]:
+            text = page("open", base + "/plugin-cascader.html?" + mode)
+            cmd[3] = re.search(r"\[(\d+) input", text).group(1)
+            page("type", cmd[3], "Team")
+            grant(cli(*cmd, "--preview"), mode)
+            cli(*cmd, "--apply", "--task-id", mode, fail=mode != "transient")
+            last = cli("status", "sample", "--task-id", mode)
+            assert last["op"] == ("run.end" if mode == "transient" else "run.review")
+            if mode == "lost":
+                assert "Team / Two" not in page("read")
     finally:
         page("stop")
         time.sleep(0.5)

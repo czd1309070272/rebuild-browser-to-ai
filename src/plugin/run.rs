@@ -168,12 +168,11 @@ async fn apply_selection(
                 if custom {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 }
-                let mode = if custom && pending.is_empty() {
-                    json!("verify")
-                } else {
-                    Value::Null
-                };
+                let mode = if custom { json!("verify") } else { Value::Null };
                 raw = session.selection(target, &mode, &[]).await?;
+                if custom && raw["retry"] == true {
+                    continue;
+                }
                 ensure!(
                     raw["url"] == page["url"]
                         && raw["backend"] == page["backend"]
@@ -182,7 +181,7 @@ async fn apply_selection(
                 );
                 let mut actual: Vec<String> = serde_json::from_value(raw["selected"].clone())?;
                 actual.sort();
-                if actual == expected {
+                if actual == expected && (!custom || pending.is_empty() || raw["ready"] == true) {
                     matched = true;
                     break;
                 }
