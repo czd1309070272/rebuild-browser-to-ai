@@ -7,7 +7,7 @@ use crate::session::Session;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
-pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
+pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value> {
     let id = req["id"].as_str().context("missing id")?;
     let target = u32::try_from(req["target"].as_u64().context("target")?)?;
     let input: Vec<String> = serde_json::from_value(req["rows"].clone())?;
@@ -57,6 +57,11 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
         !events.iter().any(|e| e["detail"]["task"] == task),
         "duplicate task, query audit"
     );
+    let approval = if apply {
+        Some(super::policy::approval(&events, &hash, task)?)
+    } else {
+        None
+    };
     db.event(
         id,
         &hash,
@@ -64,7 +69,10 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
         json!({"task":task,"count":input.len(),"apply":apply}),
     )?;
     let started = std::time::Instant::now();
-    let result = apply_selection(session, target, &pkg, &db, &hash, task, &input, apply).await;
+    let result = apply_selection(
+        session, name, approval, target, &pkg, &db, &hash, task, &input, apply,
+    )
+    .await;
     let elapsed = started.elapsed().as_millis() as u64;
     let phase = if result.is_ok() {
         "run.end"
@@ -82,6 +90,8 @@ pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
 
 async fn apply_selection(
     session: &Session,
+    name: &str,
+    approval: Option<String>,
     target: u32,
     pkg: &super::package::Package,
     db: &Store,
@@ -91,8 +101,15 @@ async fn apply_selection(
     apply: bool,
 ) -> Result<Value> {
     let id = &pkg.manifest.id;
+    let page = session.selection(target, &json!("context"), &[]).await?;
+    super::policy::authorize(id, name, &page, input.len(), apply)?;
     let mut raw = session.selection(target, &Value::Null, &[]).await?;
-    let url = raw["url"].clone();
+    ensure!(
+        ["origin", "url", "epoch", "backend"]
+            .iter()
+            .all(|&k| page[k] == raw[k]),
+        "page changed"
+    );
     let snapshot: Snapshot = serde_json::from_value(raw.clone())?;
     let custom = raw["kind"] == "cascader";
     if custom {
@@ -102,6 +119,21 @@ async fn apply_selection(
         );
     }
     let plan = planner::plan(pkg, input, &snapshot)?;
+    let scope = digest(&serde_json::to_vec(&json!([
+        name,
+        id,
+        hash,
+        target,
+        input,
+        raw,
+        plan.indices
+    ]))?);
+    if apply {
+        ensure!(
+            approval.as_deref() == Some(scope.as_str()),
+            "preview scope changed"
+        );
+    }
     let mut expected = snapshot.selected.clone();
     expected.sort();
     let mut pending = plan
@@ -112,6 +144,7 @@ async fn apply_selection(
     let n = pending.len();
     if apply {
         while !pending.is_empty() {
+            super::policy::authorize(id, name, &page, input.len(), true)?;
             ensure!(db.active(id)? == hash, "plugin changed or disabled");
             ensure!(!db.cancelled(id, task)?, "task cancelled");
             let current: Snapshot = serde_json::from_value(raw.clone())?;
@@ -141,7 +174,12 @@ async fn apply_selection(
                     Value::Null
                 };
                 raw = session.selection(target, &mode, &[]).await?;
-                ensure!(raw["url"] == url, "lost page");
+                ensure!(
+                    raw["url"] == page["url"]
+                        && raw["backend"] == page["backend"]
+                        && raw["epoch"] == page["epoch"],
+                    "lost page"
+                );
                 let mut actual: Vec<String> = serde_json::from_value(raw["selected"].clone())?;
                 actual.sort();
                 if actual == expected {
@@ -163,6 +201,6 @@ async fn apply_selection(
     }
     Ok(
         json!({"task":task,"digest":hash,"matched":n,"added":if apply{n}else{0},"selected":expected.len(),
-            "skipped":plan.skipped,"preview":!apply,"rowsDigest":digest(&serde_json::to_vec(&input)?)}),
+            "skipped":plan.skipped,"preview":!apply,"scopeDigest":scope,"rowsDigest":digest(&serde_json::to_vec(&input)?)}),
     )
 }

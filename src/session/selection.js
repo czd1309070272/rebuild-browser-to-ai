@@ -2,6 +2,8 @@
 function (expected, additions) {
   const reject = error => ({error});
   if (!this.isConnected || this.matches(':disabled')) return reject('stale or disabled control');
+  const page = {origin:location.origin,url:location.href,epoch:performance.timeOrigin};
+  if (expected === 'context') return page;
   const native = this.matches('select[multiple]');
   const root = this.closest('.el-cascader');
   if (!native && !root) return reject('unsupported control');
@@ -18,7 +20,7 @@ function (expected, additions) {
     const collapse = selected.at(-1)?.match(/^\+\s*(\d+)$/);
     if (collapse) selected.pop();
     if (selected.some(s => !s || /^\+\s*\d/.test(s))) return reject('incomplete tags');
-    if (!collapse && expected === 'verify') return {selected, url:location.href};
+    if (!collapse && expected === 'verify') return {selected, ...page};
     const search = root.querySelector('input.el-cascader__search-input');
     // Element Plus resets the filter to a space after each pick, retaining the visible list.
     if (!search || search !== document.activeElement)
@@ -37,12 +39,12 @@ function (expected, additions) {
           !selected.every(label => checked.includes(label)))
         return reject('incomplete tags: visible list does not cover all selected paths');
       selected = checked;
-      if (expected === 'verify') return {selected, url:location.href};
+      if (expected === 'verify') return {selected, ...page};
     }
   }
-  const snap = {options,selected,kind:native?'multi-select':'cascader',url:location.href};
+  const snap = {options,selected,kind:native?'multi-select':'cascader',...page};
   if (!expected) return snap;
-  if (expected.url !== snap.url || expected.kind !== snap.kind ||
+  if (expected.epoch !== page.epoch || expected.url !== snap.url || expected.kind !== snap.kind ||
       JSON.stringify(expected.selected) !== JSON.stringify(selected) ||
       expected.options.length !== options.length ||
       options.some((o,i) => o.path !== expected.options[i].path || o.disabled !== expected.options[i].disabled))

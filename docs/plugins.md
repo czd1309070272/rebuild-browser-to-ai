@@ -31,10 +31,17 @@ if ($LASTEXITCODE) { throw "verification failed" }
 
 ## 绑定页面控件
 
-先在目标会话执行 read 确认最新编号。输入文件使用 UTF-8 纯文本，每行一项，最多 1000 项、256 KiB。默认只预览。
+先在目标会话执行 read 确认最新编号。输入文件使用 UTF-8 纯文本，每行一项，最多 1000 项、256 KiB。默认只预览。执行机需在 AIB_HOME/plugins/policy.json 写入本机策略，缺失或不匹配时拒绝。单条规则须同时满足插件、实际会话名、HTTP(S) 源、行数和所需权限，不跨规则合并。示例
+
+```json
+[{"plugin":"batch-select","session":"demo","origin":"https://example.org","maxRows":200,"permissions":["selection.read","selection.append"]}]
+```
+
+预览只需读取权限。核对预览后，在执行机本地用 grant 绑定五分钟内的成功预览及新任务 ID，写入授权有效五分钟且只用于一次执行。作用域包含插件摘要、会话、页面实例、目标控件、名单、选项、原有选择和计划。改变任一项需重新预览。grant 是本机操作声明，同一系统账户下能执行 CLI 或改写策略的程序也可授权。需要独立人工审批时，应由操作系统隔离管理账户和目录。
 
 ```powershell
-aib plugin run batch-select --session demo --target 1 --file members.txt --preview
+aib plugin run batch-select --session demo --target 1 --file members.txt --preview --task-id preview-01
+aib plugin grant batch-select --preview-id preview-01 --task-id trial-01
 aib plugin run batch-select --session demo --target 1 --file members.txt --apply --task-id trial-01
 aib plugin audit batch-select --task trial-01
 ```
@@ -46,7 +53,9 @@ aib plugin audit batch-select --task trial-01
 两端先分别验证、安装、启用同一包。控制端读取名单，发送结构化行和本地启用版本摘要，远端仅调用已启用且摘要一致的插件。沿用 AIB 原连接，建议在受信网络或 SSH 隧道内使用。远端服务不接收插件源码或管理命令。
 
 ```text
-aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --preview
+aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --preview --task-id preview-02
+# 以下 grant 在 pc2 本机运行，其余在控制端运行
+aib plugin grant batch-select --preview-id preview-02 --task-id trial-02
 aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --apply --task-id trial-02
 aib --remote pc2 plugin status batch-select --task-id trial-02
 aib --remote pc2 plugin cancel batch-select --task-id trial-02

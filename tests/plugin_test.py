@@ -47,7 +47,33 @@ with tempfile.TemporaryDirectory() as tmp:
         text = page("open", base + "/plugin-select.html")
         target = re.search(r"\[(\d+) select", text).group(1)
         cmd = ["run", "sample", "--target", target, "--session", "batch", "--file", str(names)]
+        policy = root / "home" / "plugins" / "policy.json"
+        def allow(**changes):
+            rule = dict(plugin="sample", session="batch", origin=base, maxRows=204,
+                        permissions=["selection.read", "selection.append"])
+            rule.update(changes)
+            policy.write_text(json.dumps([rule]), encoding="utf8")
+
+        def grant(preview, task):
+            cli("grant", "sample", "--preview-id", preview["task"], "--task-id", task)
+
+        cli(*cmd, "--preview", fail=True)
+        for change in [dict(session="other"), dict(origin=base+"2"), dict(maxRows=203),
+                       dict(permissions=["selection.append"])]:
+            allow(**change)
+            cli(*cmd, "--preview", fail=True)
+        allow(permissions=["selection.read"])
         preview = cli(*cmd, "--preview")
+        cli(*cmd, "--apply", "--task-id", "unapproved", fail=True)
+        grant(preview, "readonly")
+        cli(*cmd, "--apply", "--task-id", "readonly", fail=True)
+        allow()
+        grant(preview, "wrong-rows")
+        original_names = names.read_bytes()
+        names.write_text("Member2", encoding="utf8")
+        cli(*cmd, "--apply", "--task-id", "wrong-rows", fail=True)
+        names.write_bytes(original_names)
+        grant(preview, "T1")
         assert preview["matched"] == 200 and preview["added"] == 0
         assert "Count=1 retained=true submits=0" in page("read")
         begin = time.monotonic()
@@ -56,14 +82,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert result["added"] == 200 and len(result["skipped"]) == 4, result
         assert "Count=201 retained=true submits=0" in page("read")
         cli(*cmd, "--apply", "--task-id", "T1", fail=True)
-        assert cli(*cmd, "--apply")["added"] == 0
+        grant(cli(*cmd, "--preview"), "T2")
+        assert cli(*cmd, "--apply", "--task-id", "T2")["added"] == 0
         assert cli("audit", "sample", "--task", "T1")[-1]["digest"] == first
         text = page("open", base + "/plugin-cascader.html")
         target = re.search(r"\[(\d+) input", text).group(1)
         page("type", target, "Team")
         names.write_text("Team / One\nTeam / Two\nTeam / Three", encoding="utf8")
-        result = cli("run", "sample", "--target", target, "--session", "batch",
-                     "--file", str(names), "--apply")
+        cmd[3] = target
+        grant(cli(*cmd, "--preview"), "T3")
+        result = cli(*cmd, "--apply", "--task-id", "T3")
         assert result["added"] == 3, result
     finally:
         page("stop")

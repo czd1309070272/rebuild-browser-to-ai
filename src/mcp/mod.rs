@@ -57,9 +57,9 @@ fn needs_old_ids(name: &str, args: &Value) -> bool {
 }
 
 impl Runner {
-    pub(crate) async fn selection_plugin(&self, req: &Value) -> Result<Value> {
+    pub(crate) async fn selection_plugin(&self, name: &str, req: &Value) -> Result<Value> {
         let session = self.session.as_ref().ok_or_else(|| anyhow!("open the target page first"))?;
-        crate::plugin::run::execute(session, req).await
+        crate::plugin::run::execute(session, name, req).await
     }
 
     pub async fn new() -> Self {

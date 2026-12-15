@@ -7,7 +7,7 @@ impl Session {
         indices: &[usize],
     ) -> Result<Value> {
         let bid = self.backend(id)?;
-        let v = self
+        let mut v = self
             .call_on(
                 bid,
                 include_str!("selection.js"),
@@ -17,6 +17,7 @@ impl Session {
         if let Some(err) = v["error"].as_str() {
             anyhow::bail!("{err}")
         }
+        v["backend"] = json!(bid);
         Ok(v)
     }
 }

@@ -3,6 +3,7 @@
 mod limits;
 mod package;
 mod planner;
+mod policy;
 pub mod run;
 mod store;
 use anyhow::{Context, Result, ensure};
@@ -14,6 +15,7 @@ use store::Store;
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
+aib plugin grant <id> --preview-id ID --task-id ID
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
 aib plugin enable <id@version> [--approve-digest HASH]
@@ -36,6 +38,12 @@ pub fn command(args: &[String]) -> Result<Value> {
     let id = key.split('@').next().unwrap_or("");
     let mut db = Store::open()?;
     match op {
+        "grant" => policy::grant(
+            &db,
+            key,
+            flag(args, "--preview-id").context(HELP)?,
+            flag(args, "--task-id").context(HELP)?,
+        ),
         "init" => {
             ensure!(package::valid_id(key), "invalid id");
             std::fs::create_dir(key)?;

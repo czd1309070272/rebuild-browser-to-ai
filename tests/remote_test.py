@@ -85,8 +85,23 @@ try:
     names = os.path.join(cli_home, "rows.txt")
     with open(names, "w") as file:
         file.write("Member1\nMember2")
-    code, out = aib("--remote", "pc2", "--session", "rt", "plugin", "run", "batch-select",
-                    "--target", "1", "--file", names, "--apply", "--task-id", "remote-trial")
+    run = ["--remote", "pc2", "--session", "rt", "plugin", "run", "batch-select",
+           "--target", "1", "--file", names]
+    assert aib(*run, "--preview")[0] != 0
+    with open(os.path.join(srv_home, "plugins", "policy.json"), "w") as f:
+        json.dump([dict(plugin="batch-select", session="rt", origin=base, maxRows=200,
+                        permissions=["selection.read", "selection.append"])], f)
+
+    def approve(task):
+        code, out = aib(*run, "--preview", "--task-id", task+"-preview")
+        assert code == 0, out
+        args = ["plugin", "grant", "batch-select", "--preview-id", task+"-preview", "--task-id", task]
+        assert aib("--remote", "pc2", *args)[0] != 0
+        code, out = aib(*args, env=env_srv)
+        assert code == 0, out
+
+    approve("remote-trial")
+    code, out = aib(*run, "--apply", "--task-id", "remote-trial")
     check("run approved plugin on remote", code == 0 and '"added":2' in out, out)
     code, out = aib("--remote", "pc2", "plugin", "status", "batch-select", "--task-id", "remote-trial")
     check("retrieve remote receipt", code == 0 and "run.end" in out and digest in out, out)
