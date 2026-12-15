@@ -61,7 +61,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 │   ├── home.rs / audit.rs / evidence.rs       数据根目录、审计和留痕
 │   └── dev.rs / vision.rs / sites.rs          功能开关和有头站点
 ├── launcher/src/                   app 页面、plugins 插件面板、run 命令、files 文件与技能、kit/theme UI
-├── scripts/                        install-aib-server 安装服务、check-aib-access 权限探针、sync-aib-plugin 同步插件
+├── scripts/                        install-aib-server 安装服务、check-aib-access 权限探针、sync-aib-plugin 同步插件、plugin-audit 独立验签
 ├── skills/{aib-cli,aib-mcp}/       启动器编译时嵌入的技能原文
 ├── plugins/                       可独立更新的插件样例
 ├── docs/                           当前架构和设计提案
@@ -88,7 +88,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 插件 M0 的独立基线可用 `python -B tests/plugin_baseline.py target-dev/release/aib.exe 200` 复测。合成多选框保留一个原选项，逐条调用 CLI，检查总数和零提交。开发机首轮 40.75 秒，仅供同条件对照。用 [权限探针](../scripts/check-aib-access.ps1) 的 `-ProtectedFiles` 指定待保护文件。当前仓库对开发身份可写，探针按预期拒绝认定为受保护安装。正式部署需另设受限身份，再验证父目录和服务配置。
 
-从仓库根目录运行。需要 Rust stable、Python 3、Chrome 或 Edge。下面的 PowerShell 命令使用独立输出目录，避免覆盖当前安装的版本。
+从仓库根目录运行。需要 Rust stable、Python 3.9+、支持 ssh-keygen -Y 的 OpenSSH、Chrome 或 Edge。下面的 PowerShell 命令使用独立输出目录，避免覆盖当前安装的版本。
 
 ```powershell
 cargo test --locked --release -j 2 --target-dir target-dev

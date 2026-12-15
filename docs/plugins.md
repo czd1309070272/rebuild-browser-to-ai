@@ -22,7 +22,7 @@ if ($LASTEXITCODE) { throw "verification failed" }
 
 - 当前只支持 `selection.v1`。清单和单文件 JS 见 [batch-select](../plugins/batch-select)。函数 `plan({input, options})` 接收字符串数组和带 path、disabled 的选项，按每条输入返回零基下标或 null。宿主独立核对匹配关系。插件没有浏览器、网络、模块加载或文件接口。
 - 只有执行和测试才启动 QuickJS 子进程。脚本堆上限 32 MiB、脚本时限 2 秒、进程等待上限 5 秒。该实现面向受信任的本地开发者。Windows 工作进程在接收源码前降为低完整性级别，使用 Job Object 限制为单进程、128 MiB 和 10 秒用户 CPU。其他平台目前只有引擎及超时限制。低完整性无法代替独立账户与目录权限隔离，不运行未知来源的包。
-- `AIB_HOME/plugins` 下的 SQLite 记录版本、活动指针和串联摘要事件。`objects/` 以 SHA-256 保存清单和源码。摘要校验能发现意外修改。同身份可写入数据库时仍能重写历史，尚无外部签名检查点和身份认证。审计按本机保存。
+- `AIB_HOME/plugins` 下的 SQLite 记录版本、活动指针和串联摘要事件。`objects/` 以 SHA-256 保存清单和源码。摘要校验能发现意外修改。同身份可写入数据库时仍能重写历史，需借助独立签名检查点核验历史。当前不认证 Agent 自报名称。审计按本机保存。
 - 管理命令为 CLI 功能。MCP 会话不自动授予插件管理权限。运行器与开发目录分离，编辑草稿不会改变已安装版本。
 
 ## 绑定页面控件
@@ -67,4 +67,15 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 
 ## 当前限制
 
-开发身份仍可写源码和用户目录。正式受保护安装需单独配置受限身份、只读内核和独立审计存储。当前仅有本地哈希链，无外部签名锚点。版本切换或取消在批次边界停止旧任务，恢复需先回读再发起新任务。级联组件只处理现有筛选结果，不自动遍历虚拟列表或跨站点授予权限。
+开发身份仍可写源码和用户目录。正式受保护安装需单独配置受限身份、只读内核和独立审计存储。内置本地哈希链，外部签名需由独立审计方配置。版本切换或取消在批次边界停止旧任务，恢复需先回读再发起新任务。级联组件只处理现有筛选结果，不自动遍历虚拟列表或跨站点授予权限。
+
+## 外部签名检查点
+
+使用 [独立审计工具](../scripts/plugin-audit.py) 在受信任审计机上对一致的 SQLite 备份做检查。审计私钥、可信签名人清单和最新检查点由审计方单独保管，勿放在 Agent 可写目录。签名前先用上一份检查点验证历史连续性。用设备的稳定标识，避免跨设备误验。
+
+```text
+python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json sign --key audit-key
+python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json verify --signers allowed_signers --identity auditor
+```
+
+可信签名人文件每行由身份名（如 auditor）、空格和 OpenSSH 公钥组成。首次签名建立信任起点。验签时同时校验 .sig、设备、序号、内容摘要、前向关联和已签名位置。signed_through 是签名覆盖的最后一条，之后的事件仅核对链内一致性。部署方决定签名频率，保护最新签名文件免于替换。工具不会在运行机生成生产密钥或自动上传记录。

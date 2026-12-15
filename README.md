@@ -341,7 +341,7 @@ python tests/run_all.py target/release/aib.exe             # 全部回归
 python tests/run_all.py target/release/aib.exe fold_test   # 指定套件
 ```
 
-[回归入口](tests/run_all.py) 使用本地页面和真实 Chrome 或 Edge，临时隔离会话、浏览器配置及证据。套件必须正常退出、输出 `ALL PASS` 且没有失败行。若正在使用标准 release 目录中的程序，按 [独立构建与验证流程](docs/architecture.md#验证与清理) 测试。
+审计回归需要支持 `ssh-keygen -Y` 的 OpenSSH，使用一次性测试密钥。[回归入口](tests/run_all.py) 使用本地页面和真实 Chrome 或 Edge，临时隔离会话、浏览器配置及证据。套件必须正常退出、输出 `ALL PASS` 且没有失败行。若正在使用标准 release 目录中的程序，按 [独立构建与验证流程](docs/architecture.md#验证与清理) 测试。
 
 ## 安全原则
 
