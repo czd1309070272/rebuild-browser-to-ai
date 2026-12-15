@@ -1,0 +1,93 @@
+use super::{
+    Store,
+    package::digest,
+    planner::{self, Snapshot},
+};
+use crate::session::Session;
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+
+pub async fn execute(session: &Session, req: &Value) -> Result<Value> {
+    let id = req["id"].as_str().context("missing id")?;
+    let target = u32::try_from(req["target"].as_u64().context("target")?)?;
+    let input: Vec<String> = serde_json::from_value(req["rows"].clone())?;
+    let apply = req["apply"] == true;
+    let task = req["task"].as_str().context("missing task")?;
+    let db = Store::open()?;
+    let hash = db.active(id)?;
+    ensure!(!hash.is_empty(), "plugin not enabled");
+    let pkg = db.snapshot(&hash)?;
+    ensure!(pkg.manifest.id == id, "identity mismatch");
+    ensure!(
+        !apply
+            || pkg
+                .manifest
+                .permissions
+                .iter()
+                .any(|s| s == "selection.append"),
+        "permission denied"
+    );
+    let events = db.events(id)?;
+    ensure!(
+        events
+            .iter()
+            .rev()
+            .find(|e| e["op"] == "test" && e["digest"] == hash)
+            .is_some_and(|e| e["detail"]["pass"] == true),
+        "missing verification"
+    );
+    ensure!(
+        !events.iter().any(|e| e["detail"]["task"] == task),
+        "duplicate task, query audit"
+    );
+    db.event(
+        id,
+        &hash,
+        "run.start",
+        json!({"task":task,"count":input.len(),"apply":apply}),
+    )?;
+    let started = std::time::Instant::now();
+    let result:Result<Value>=async{
+        let mut raw=session.selection(target,&Value::Null,&[]).await?;
+        let snapshot:Snapshot=serde_json::from_value(raw.clone())?;
+        let custom=raw["kind"]=="cascader";
+        if custom {ensure!(input.iter().all(|s|s.contains(" / ")),"filtered cascader requires complete paths");}
+        let plan=planner::plan(&pkg,&input,&snapshot)?;
+        let mut expected=snapshot.selected.clone();
+        expected.sort();
+        let mut pending=plan.indices.iter().map(|&i|snapshot.options[i].path.clone()).collect::<Vec<_>>();
+        let n=pending.len();
+        if apply{
+            while !pending.is_empty(){
+                ensure!(db.active(id)?==hash,"plugin changed or disabled");
+                let current:Snapshot=serde_json::from_value(raw.clone())?;
+                let k=pending.len().min(if custom{1}else{20});
+                let mut indices=vec![];
+                for path in &pending[..k]{
+                    let hits=current.options.iter().enumerate().filter(|(_,o)|o.path==*path).collect::<Vec<_>>();
+                    ensure!(hits.len()==1 && !hits[0].1.disabled,"option changed");
+                    indices.push(hits[0].0);
+                }
+                session.selection(target,&raw,&indices).await?;
+                expected.extend(pending.drain(..k));
+                expected.sort();
+                let mut matched=false;
+                for _ in 0..15{
+                    if custom { tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+                    raw=session.selection(target,&Value::Null,&[]).await?;
+                    ensure!(raw["url"].is_string(),"lost page");
+                    let mut actual:Vec<String>=serde_json::from_value(raw["selected"].clone())?;
+                    actual.sort();
+                    if actual==expected {matched=true;break}
+                    if !custom{break}
+                }
+                ensure!(matched,"readback mismatch, review selection before retry");
+                db.event(id,&hash,"batch",json!({"task":task,"verified":n-pending.len()}))?;
+            }
+        }
+        Ok(json!({"task":task,"digest":hash,"matched":n,"added":if apply{n}else{0},"selected":expected.len(),
+            "skipped":plan.skipped,"preview":!apply,"rowsDigest":digest(&serde_json::to_vec(&input)?)}))
+    }.await;
+    db.event(id,&hash,if result.is_ok(){"run.end"}else{"run.review"},json!({"task":task,"elapsedMs":started.elapsed().as_millis() as u64,"summary":result.as_ref().ok()}))?;
+    result
+}

@@ -24,3 +24,15 @@ if ($LASTEXITCODE) { throw "verification failed" }
 - 只有执行和测试才启动 QuickJS 子进程。脚本堆上限 32 MiB、脚本时限 2 秒、进程等待上限 5 秒。该实现面向受信任的本地开发者。工作进程沿用调用者系统身份，未提供独立 OS 沙箱或受保护安装，不运行未知来源的包。
 - `AIB_HOME/plugins` 下的 SQLite 记录版本、活动指针和串联摘要事件。`objects/` 以 SHA-256 保存清单和源码。摘要校验能发现意外修改。同身份可写入数据库时仍能重写历史，尚无外部签名检查点和身份认证。审计按本机保存。
 - 管理命令为 CLI 功能。MCP 会话不自动授予插件管理权限。运行器与开发目录分离，编辑草稿不会改变已安装版本。
+
+## 绑定页面控件
+
+先在目标会话执行 read 确认最新编号。输入文件使用 UTF-8 纯文本，每行一项，最多 1000 项、256 KiB。默认只预览。
+
+```powershell
+aib plugin run batch-select --session demo --target 1 --file members.txt --preview
+aib plugin run batch-select --session demo --target 1 --file members.txt --apply --task-id trial-01
+aib plugin audit batch-select --task trial-01
+```
+
+原生多选框按 20 项一批处理。Element Plus 级联框需先聚焦搜索框并输入过滤词，使用搜索结果中的完整路径。每批重新核对目标和原选项，变化或回读失败时停止。关注 skipped 中的行号与原因。若遇到 run.review，先查看实际页面，再以新任务 ID 重做预览。重复执行会跳过已选项。页面自身的选择事件可能触发保存，实际应用需有相应授权。

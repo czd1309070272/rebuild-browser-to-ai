@@ -9,6 +9,7 @@
 //! Development mode (`AIB_DEV=1`) is decided when the background process starts, as for the MCP server.
 
 mod args;
+pub mod plugin;
 pub mod remote;
 
 use crate::mcp::Runner;
@@ -76,7 +77,7 @@ pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
     while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget" | "--remote") {
         i += 2;
     }
-    if i == 0 || !args.get(i).is_some_and(|c| is_command(c)) {
+    if i == 0 || !args.get(i).is_some_and(|c| is_command(c) || c == "plugin") {
         return args;
     }
     let mut out = vec![args[i].clone()];
@@ -420,6 +421,14 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
         return false;
     }
     match req["op"].as_str().unwrap_or("") {
+        "plugin" => {
+            let response = match runner.selection_plugin(&req).await {
+                Ok(result) => json!({"ok":true,"result":result}),
+                Err(e) => json!({"ok":false,"text":format!("{e:#}")}),
+            };
+            reply(&mut wr, response).await;
+            false
+        }
         "ping" => {
             reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" }, runner.status_text())})).await;
             false

@@ -1,6 +1,8 @@
 """Plugin lifecycle and isolation. Only the test home is touched."""
 import json
 import os
+import re
+import time
 from pathlib import Path
 import subprocess
 import sys
@@ -32,6 +34,30 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("enable", "sample@0.1.0")
     assert cli("discover", "--component", "cascader")[0]["id"] == "sample"
     assert not cli("discover", "--component", "canvas")
+    def page(*args):
+        return subprocess.check_output([exe, "--session", "batch", *args], env=env, encoding="utf8")
+
+    names = root / "members.txt"
+    names.write_text("\n".join(f"Member{i}" for i in range(1, 201)) +
+                     "\nMember1\nDuplicate\nBlocked\nUnknown", encoding="utf8")
+    try:
+        text = page("open", base + "/plugin-select.html")
+        target = re.search(r"\[(\d+) select", text).group(1)
+        cmd = ["run", "sample", "--target", target, "--session", "batch", "--file", str(names)]
+        preview = cli(*cmd, "--preview")
+        assert preview["matched"] == 200 and preview["added"] == 0
+        assert "Count=1 retained=true submits=0" in page("read")
+        begin = time.monotonic()
+        result = cli(*cmd, "--apply", "--task-id", "T1")
+        print("batch elapsed", time.monotonic() - begin)
+        assert result["added"] == 200 and len(result["skipped"]) == 4, result
+        assert "Count=201 retained=true submits=0" in page("read")
+        cli(*cmd, "--apply", "--task-id", "T1", fail=True)
+        assert cli(*cmd, "--apply")["added"] == 0
+        assert cli("audit", "sample", "--task", "T1")[-1]["digest"] == first
+    finally:
+        page("stop")
+        time.sleep(0.5)
     cli("pin", "sample")
     for version, src in [("0.2.0", "function plan(){return process.env}"),
                          ("0.2.1", "function plan(){while(true){}}"),

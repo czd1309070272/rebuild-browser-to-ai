@@ -146,3 +146,4 @@ aib visual-diff home [--save]        需要 AIB_VISION=1
 
 ## Selection plugins
 Use `aib plugin discover --task TEXT` for matching enabled local planners. See `aib plugin help` for lifecycle commands. Only test and install trusted code. Discovery does not authorize browser changes.
+Use `aib plugin run ID --target N --file PATH --preview` before applying an authorized list. Read back the actual selection after changes.

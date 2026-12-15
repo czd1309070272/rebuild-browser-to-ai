@@ -22,6 +22,7 @@ mod memory;
 mod nav;
 pub mod record;
 mod shot;
+mod selection;
 mod site;
 mod tabs;
 mod target;

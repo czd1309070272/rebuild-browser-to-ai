@@ -29,12 +29,7 @@ fn main() -> Result<()> {
 async fn run() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
     if args.first().is_some_and(|s| s == "plugin") {
-        if args.len() == 1 || matches!(args[1].as_str(), "help" | "--help") {
-            println!("{}", plugin::HELP);
-        } else {
-            println!("{}", plugin::command(&args[1..])?);
-        }
-        return Ok(());
+        return cli::plugin::run(&args[1..]).await;
     }
     if args.first().map(String::as_str) == Some("mcp") {
         // `aib mcp --remote NAME` (or AIB_REMOTE): the tools work on that other computer's browsers

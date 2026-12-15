@@ -1,6 +1,7 @@
 //! Local lifecycle commands. Browser integration lives outside this module.
 mod package;
 mod planner;
+pub mod run;
 mod store;
 use anyhow::{Context, Result, ensure};
 use package::{Package, digest};
@@ -9,6 +10,7 @@ use std::path::Path;
 use store::Store;
 
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
+aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
 aib plugin enable|disable|pin|unpin|remove <id@version> | rollback <id> --to VERSION
 aib plugin history|audit|report <id> | diff <id> <from> <to>";
