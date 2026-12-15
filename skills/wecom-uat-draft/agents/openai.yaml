@@ -1,0 +1,4 @@
+interface:
+  display_name: "企微 UAT 群发草稿"
+  short_description: "使用远端正式版 AIB和批量选择插件填写客户群发并停在提交前"
+  default_prompt: "使用 $wecom-uat-draft 根据任务配置填好 UAT 表单并回读，不提交。"

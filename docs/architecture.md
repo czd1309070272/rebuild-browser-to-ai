@@ -63,6 +63,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── launcher/src/                   app 页面、plugins 插件面板、run 命令、files 文件与技能、kit/theme UI
 ├── scripts/                        install-aib-server 安装服务、check-aib-access 权限探针、sync-aib-plugin 同步插件、plugin-audit 独立验签
 ├── skills/{aib-cli,aib-mcp}/       启动器编译时嵌入的技能原文
+├── skills/wecom-uat-draft/         独立的企微 UAT 演练技能，外置配置，配合 batch-select，停在创建前
 ├── plugins/                       可独立更新的插件样例
 ├── docs/                           当前架构和设计提案
 └── tests/                          run_all.py、回归脚本和本地页面夹具
