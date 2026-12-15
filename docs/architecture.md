@@ -2,7 +2,7 @@
 
 [使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md)
 
-AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[选择插件开发指南](plugins.md) 记录当前可用接口和安全限制。
+AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
 ## 一次页面操作经过哪里
 

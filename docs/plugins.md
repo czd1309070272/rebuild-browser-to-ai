@@ -1,6 +1,6 @@
 # AIB 插件开发指南
 
-[设计与验收目标](plugin-architecture.md) · [系统架构](architecture.md)
+[设计与验收目标](plugin-architecture.md) · [M10 验收记录](plugin-acceptance.md) · [系统架构](architecture.md)
 
 ## 开发环境
 
