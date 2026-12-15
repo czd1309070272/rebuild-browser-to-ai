@@ -119,8 +119,8 @@ pub async fn run(args: Vec<String>) -> Result<()> {
     let p = parse(cmd, &args[1..])?;
     // another computer's browsers: `--remote NAME` or AIB_REMOTE (not for the commands that manage this one)
     if !matches!(cmd, "serve" | "remote" | "daemon" | "help") {
-        if let Some(r) = p.val.get("remote").cloned().or_else(|| std::env::var("AIB_REMOTE").ok().filter(|s| !s.is_empty())) {
-            let _ = REMOTE_TARGET.set(remote::find(&r)?);
+        if let Some(target) = remote::resolve(p.val.get("remote").map(String::as_str))? {
+            let _ = REMOTE_TARGET.set(target);
         }
     }
     let name = p.val.get("session").cloned().or_else(|| std::env::var("AIB_SESSION").ok().filter(|s| !s.is_empty())).unwrap_or_else(|| "default".into());

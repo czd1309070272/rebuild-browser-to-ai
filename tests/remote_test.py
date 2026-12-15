@@ -81,6 +81,10 @@ try:
     check("type on the other computer", 'value="hello remote"' in out, out)
     code, out = aib("--remote", "pc2", "status")
     check("remote status lists its sessions", "rt: running" in out, out)
+    code, out = aib("status", env=dict(env_cli, AIB_REMOTE="pc2"))
+    check("AIB_REMOTE selects the remote session", code == 0 and "rt: running" in out, out)
+    code, out = aib("--remote", "pc2", "status", env=dict(env_cli, AIB_REMOTE="missing"))
+    check("explicit remote overrides AIB_REMOTE", code == 0 and "rt: running" in out, out)
     code, out = aib("status")
     check("this computer has no session of its own", "no aib session is running" in out, out)
     check("the session lives in the server's home", os.path.exists(os.path.join(srv_home, "daemon", "rt.json")) and not os.path.exists(os.path.join(cli_home, "daemon", "rt.json")))
@@ -110,7 +114,7 @@ try:
     check("evidence needs the token", "wrong token" in raw(port, {"op": "evidence_runs"}))
 
     # the same tools through MCP
-    p = subprocess.Popen([exe, "mcp", "--remote", "pc2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env_cli)
+    p = subprocess.Popen([exe, "mcp", "--remote", "pc2"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=dict(env_cli, AIB_REMOTE="missing"))
 
     def rpc(i, method, params=None):
         p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": method, "params": params or {}}) + "\n")
@@ -145,5 +149,6 @@ finally:
     for pr in (srv, srv2):
         if pr:
             pr.kill()
+            pr.wait(timeout=10)
 
 print("ALL PASS" if not fails else "FAILED")

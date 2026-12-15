@@ -22,12 +22,8 @@ async fn main() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
     if args.first().map(String::as_str) == Some("mcp") {
         // `aib mcp --remote NAME` (or AIB_REMOTE): the tools work on that other computer's browsers
-        let remote = args.iter().position(|a| a == "--remote").and_then(|i| args.get(i + 1).cloned()).or_else(|| std::env::var("AIB_REMOTE").ok().filter(|s| !s.is_empty()));
-        let remote = match remote {
-            Some(name) => Some(cli::remote::find(&name)?),
-            None => None,
-        };
-        return mcp::serve(remote).await;
+        let target = args.windows(2).find(|pair| pair[0] == "--remote").map(|pair| pair[1].as_str());
+        return mcp::serve(cli::remote::resolve(target)?).await;
     }
     if args.first().map(String::as_str) == Some("clear") {
         let yes = args.iter().any(|a| a == "--yes" || a == "-y");

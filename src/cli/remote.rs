@@ -55,7 +55,13 @@ fn save_all(all: &[Remote]) -> Result<()> {
     Ok(())
 }
 
-pub fn find(name: &str) -> Result<Remote> {
+/// CLI and MCP share the same precedence: an explicit target overrides AIB_REMOTE.
+pub fn resolve(explicit: Option<&str>) -> Result<Option<Remote>> {
+    let fallback = std::env::var("AIB_REMOTE").ok();
+    explicit.or_else(|| fallback.as_deref().filter(|s| !s.is_empty())).map(find).transpose()
+}
+
+fn find(name: &str) -> Result<Remote> {
     load_all().into_iter().find(|r| r.name == name).ok_or_else(|| anyhow!("no computer named {name:?} (aib remote list; add one with: aib remote add <name> <host:port> <token>)"))
 }
 

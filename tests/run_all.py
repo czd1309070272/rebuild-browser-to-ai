@@ -6,7 +6,7 @@ Default binary: target/release/aib(.exe) (or the AIB_EXE variable). Needs Chrome
 Each suite prints PASS/FAIL lines and ends with ALL PASS; this script fails when one does not.
 The suites use their own temporary browser profiles and sessions, and clean up after themselves.
 """
-import os, shutil, socket, subprocess, sys, tempfile, threading, time
+import os, subprocess, sys, tempfile, threading, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -35,16 +35,13 @@ def serve():
         def log_message(self, *a):
             pass
 
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
     class Srv(ThreadingHTTPServer):
         def handle_error(self, *a):  # a browser closing a connection in the middle of a request is normal
             pass
 
-    srv = Srv(("127.0.0.1", port), Quiet)
+    srv = Srv(("127.0.0.1", 0), Quiet)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv, f"http://127.0.0.1:{port}"
+    return srv, f"http://127.0.0.1:{srv.server_port}"
 
 
 def main():
@@ -57,19 +54,31 @@ def main():
     if unknown or not os.path.isfile(exe):
         print(f"usage: python tests/run_all.py [aib binary] [{'|'.join(SUITES)}] (binary: {exe}, exists: {os.path.isfile(exe)})")
         return 2
-    srv, base = serve()
-    # a home of its own: the real one may have a live `aib mcp` session registered in it (any open
-    # Claude window counts) since that also shows up in `aib status` now, and a suite that asserts
-    # "nothing is running" must not see someone else's session.
-    home = tempfile.mkdtemp()
-    env = dict(os.environ, AIB_PROFILE="temp", AIB_EVIDENCE=os.path.join(HERE, "_evidence"), AIB_HOME=home)
-    sessions_before = running_sessions(exe, env)
+    # Keep evidence, profiles and the suites' own temporary files outside the served fixtures.
+    with tempfile.TemporaryDirectory(prefix="aib-tests-") as tmp:
+        env = dict(os.environ, AIB_PROFILE="temp", AIB_HOME=os.path.join(tmp, "home"),
+                   AIB_EVIDENCE=os.path.join(tmp, "evidence"), TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+        env.pop("AIB_REMOTE", None)
+        srv, base = serve()
+        try:
+            return run_suites(exe, suites, base, env)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            # This AIB_HOME belongs exclusively to this run.
+            for name in running_sessions(exe, env):
+                subprocess.run([exe, "stop", "--session", name], capture_output=True, env=env)
+
+
+def run_suites(exe, suites, base, env):
     failed = []
     for name in suites:
         t = time.time()
         try:
             r = subprocess.run([sys.executable, os.path.join(HERE, name + ".py"), exe, base], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=ROOT, timeout=600)
             out = r.stdout + r.stderr
+            if r.returncode:
+                out += f"\nFAIL exit code {r.returncode}"
         except subprocess.TimeoutExpired as e:
             out = f"FAIL timed out after 600 s\n{e.stdout or ''}"
         bad = [l for l in out.splitlines() if l.startswith("FAIL")]
@@ -78,11 +87,6 @@ def main():
         if not ok:
             failed.append(name)
             print("\n".join("     " + l for l in (bad or out.splitlines()[-8:])[:12]))
-    # stop what the suites left running, and only that: sessions that were there before are someone else's
-    for name in running_sessions(exe, env) - sessions_before:
-        subprocess.run([exe, "stop", "--session", name], capture_output=True, env=env)
-    srv.shutdown()
-    shutil.rmtree(home, ignore_errors=True)
     print(f"\n{len(suites) - len(failed)}/{len(suites)} suites passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
     return 1 if failed else 0
 

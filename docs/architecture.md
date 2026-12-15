@@ -1,0 +1,101 @@
+# AIB 当前架构与维护索引
+
+[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md)
+
+AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。插件运行时尚未实现。
+
+## 一次页面操作经过哪里
+
+```text
+启动器 → CLI 参数解析 → 本机 daemon ─────┐
+                      ↘ 远端 serve → 远端 daemon
+本地 MCP stdio ─────────────────────────┤
+                                        ↓
+                              Runner（执行所在机器）
+                                        ↓
+                           Session ↔ CDP ↔ Chrome / Edge
+                                        ↓
+                          DOMSnapshot → reform → 元素表
+                                        ↓
+                          文本 / 差分 / 分页 → 调用方
+```
+
+1. [main.rs](../src/main.rs) 分流一次性 URL、登录、清理、CLI 和 MCP。`aib <url>` 单独启动一次浏览器。`aib open` 等页面命令通过 [cli/mod.rs](../src/cli/mod.rs) 复用命名会话。
+2. [args.rs](../src/cli/args.rs) 解析参数并生成工具调用。显式 `--remote` 优先于 `AIB_REMOTE`。远程 CLI 与远程 MCP 由 [remote.rs](../src/cli/remote.rs) 将请求交给对端服务，再由对端的会话执行。开发和视觉开关以执行端进程为准。
+3. [Runner](../src/mcp/mod.rs) 统一处理工具执行、错误和恢复。CLI 也依赖此模块，使用 CLI 无需注册 MCP。新增操作时同时检查两套入口的工具清单、参数校验及模式限制。
+4. [Session](../src/session/mod.rs) 持有标签页、页面状态和编号映射。交互后等待页面稳定，按需取快照。[reform](../src/reform/mod.rs) 按结构识别控件并生成文本行、折叠区域和元素表。渲染结果见 [render.rs](../src/mcp/render.rs)。
+5. 页面重绘可能改变编号。测试应检查操作后实际选中项、文本值或页面状态，避免把旧编号当作跨页面标识。差分有疑问时使用 `aib read` 复核。
+
+## 目录树
+
+按维护职责列出主要文件。以下目录均相对仓库根，省略生成文件及部分同类模块。
+
+```text
+.
+├── AGENTS.md / README.md           改动约定与使用入口
+├── Cargo.toml / Cargo.lock         主程序依赖
+├── .cargo/config.toml              默认构建并行度
+├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
+├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源
+├── src/
+│   ├── main.rs                     程序入口
+│   ├── cli/
+│   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由
+│   │   ├── remote.rs               注册表、配对、服务与请求转发
+│   │   └── remote/discovery.rs     mDNS 发现和设备标识
+│   ├── mcp/
+│   │   ├── mod.rs / tools.rs       Runner、stdio 服务和工具定义
+│   │   ├── flow.rs / render.rs     动作流程和输出
+│   │   └── register.rs / steps.rs  会话登记与开发模式批处理
+│   ├── cdp/                        browser 启动、client 通信、profile 配置目录
+│   ├── session/
+│   │   ├── launch.rs / tabs.rs / nav.rs       生命周期、标签页、导航
+│   │   ├── input.rs / js.rs / locator.rs      控件交互与定位
+│   │   ├── wait.rs / waitfor.rs / check.rs    稳定等待、条件和断言
+│   │   └── shot.rs / media.rs / memory.rs     截图、媒体、站点记忆
+│   ├── reform/
+│   │   ├── snapshot.rs / tree.rs / walk.rs    快照解析和遍历
+│   │   ├── widgets.rs / choices.rs / labels.rs 控件、候选项和标签
+│   │   └── lines.rs / fold.rs / tabulate.rs   文本行、折叠和表格
+│   ├── home.rs / audit.rs / evidence.rs       数据根目录、审计和留痕
+│   └── dev.rs / vision.rs / sites.rs          功能开关和有头站点
+├── launcher/src/                   app 页面、run 命令、files 文件与技能、kit/theme UI
+├── scripts/install-aib-server.ps1   Windows 被控端安装脚本
+├── skills/{aib-cli,aib-mcp}/       启动器编译时嵌入的技能原文
+├── playbooks/                      站点操作笔记
+├── docs/                           当前架构和设计提案
+└── tests/                          run_all.py、回归脚本和本地页面夹具
+```
+
+## 按问题定位
+
+| 现象 | 先查看 | 优先回归 |
+|---|---|---|
+| 文本缺行、控件未识别、表格错误 | reform 的 walk、widgets、fold、tabulate | generic_test、fold_test、extract_test |
+| 选择器、输入、编号或动作差分异常 | session 的 input、wait，reform 的 choices，mcp 的 render | forms_test、actiondiff_test、gaps_test |
+| 会话、切换标签或冻结恢复 | cli/mod、session 的 launch 和 tabs、mcp/flow | cli_test、tabs_test、recover_test、mcp_session_test |
+| 远程连接、目标选择 | cli/remote、discovery、launcher 的 run 和 app | remote_test，真实 mDNS 需另测 |
+| 启动器安装的说明过期 | skills 原文和 launcher/src/files.rs 的 include_str! | 重新构建启动器，核对安装副本 |
+
+## 配置与数据边界
+
+- [browser.rs](../src/cdp/browser.rs) 查找可执行文件旁的 `config/chrome-launch.json`。标准仓库 `target/release` 或 `target/debug` 布局会定位到仓库根。使用 `target-dev/release` 时检查该目录旁的 config，缺文件则用编译内置默认值。外部值受内置列表校验，修改后在下次启动浏览器时读取。
+- `AIB_HOME` 默认指向用户目录下的 `.aib`，含会话登记、远端配置和默认留痕。`AIB_PROFILE` 控制浏览器配置，`AIB_EVIDENCE` 可单独指定证据路径。清理仓库时保留用户数据及登录配置。
+- `remote discover` 发现设备，配对和真正的控制请求走不同路径。内网发现不会授予控制权。远端文件路径按远端解释。连接和令牌注意事项见 [README](../README.md)。
+
+## 验证与清理
+
+从仓库根目录运行。需要 Rust stable、Python 3、Chrome 或 Edge。下面的 PowerShell 命令使用独立输出目录，避免覆盖当前安装的版本。
+
+```powershell
+cargo test --locked --release -j 2 --target-dir target-dev
+cargo build --locked --release -j 2 --target-dir target-dev
+python tests/run_all.py target-dev/release/aib.exe forms_test remote_test
+python tests/run_all.py target-dev/release/aib.exe
+cargo build --locked --release -j 2 --manifest-path launcher/Cargo.toml --target-dir target-dev
+```
+
+- 以 [run_all.py](../tests/run_all.py) 中的 `SUITES` 为准。测试使用回环 HTTP 服务，远端套件也在本机模拟。新增用例需确认脚本和依赖夹具可由 Git 检出，`tests/*` 默认忽略。
+- 运行器隔离 `AIB_HOME`、临时浏览器配置和证据目录，移除继承的 `AIB_REMOTE`，退出时关闭测试服务、停止测试会话并清理临时目录。启动器构建只证明能编译，窗口交互需单独验证。
+- 旧版 `tests/_evidence/` 和 `tests/__pycache__/` 是生成物。`tests/golden/`、本地探针、基准和未跟踪页面可能仍有用途。先用 `git status --ignored --short` 核对，避免按忽略列表批量删除。构建目录可能含正在使用的可执行文件或安装备份。
+- [CI](../.github/workflows/ci.yml) 在推送 main 或创建、更新拉取请求时，用标准 release 目录运行主程序测试、构建和浏览器回归，另行构建启动器。

@@ -2,7 +2,7 @@
 
 把网页重构成紧凑的文本，每个可操作的元素带一个编号，AI 用 `click` / `type` / `fill` 等工具按编号操作，不用靠截图猜坐标。遇到只有图片才看得清的东西（自绘控件、图表、地图），可以打开视觉能力，让会看图的模型直接看图、按坐标点。
 
-`aib` is a browser for AI agents. It drives an installed Chrome or Edge over the DevTools Protocol, rebuilds each page as compact text with numbered controls, and serves it as an [MCP](https://modelcontextprotocol.io) server over stdio (Claude Code, Claude Desktop and any other MCP client). For models that can look at pictures, an opt-in vision mode adds numbered screenshots and click-by-coordinate for self-drawn pages.
+`aib` is a browser for AI agents. It drives an installed Chrome or Edge over the DevTools Protocol, rebuilds each page as compact text with numbered controls, and exposes it through the CLI or as an [MCP](https://modelcontextprotocol.io) server over stdio (Claude Code, Claude Desktop and any other MCP client). For models that can look at pictures, an opt-in vision mode adds numbered screenshots and click-by-coordinate for self-drawn pages.
 
 ```
 # Form test
@@ -14,6 +14,8 @@ Country   | [3 select name="f_103": -- | China | Japan | *United States]
 Comments  | [4 textarea name="f_104"]
 [5 toggle checkbox name="agree"] I agree to the terms
 ```
+
+[架构与目录树](docs/architecture.md) · [维护约定](AGENTS.md) · [插件设计草案](docs/plugin-architecture.md)
 
 ## 特点
 
@@ -36,6 +38,14 @@ cargo build --release
 ```
 
 产物是 `target/release/aib`（Windows 上是 `aib.exe`）。`.cargo/config.toml` 把 cargo 限制为 4 个并行任务。
+
+直接用 CLI 即可操作页面，无需注册 MCP。
+
+```powershell
+.\target\release\aib.exe --session demo open https://example.com
+.\target\release\aib.exe --session demo read
+.\target\release\aib.exe --session demo stop
+```
 
 ## 作为 MCP 服务使用
 
@@ -319,20 +329,7 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 
 ## 代码结构
 
-```
-src/
-  main.rs        入口和命令行
-  cli/           页面命令（aib open / click ...）和保持浏览器的后台进程；args.rs 把命令行参数变成工具调用
-  cdp/           DevTools 协议：client（收发、超时）、browser（启动与模式）、profile（配置目录）
-  session/       一个持久会话：标签页、导航、输入、等待页面稳定、截图
-  reform/        页面重构：快照 → 树 → 文本行；控件识别、折叠、表格、广告、验证页检测、视觉标记
-  mcp/           MCP 服务：工具列表、调度、分页渲染、截图的上下文说明；`Runner` 是一次工具调用的实现，命令行也用它
-  vision.rs      AIB_VISION 开关
-  evidence.rs    证据记录
-  launcher/      启动器窗口（独立的 crate，egui）
-  skills/        aib-cli、aib-mcp 两个 skill 的原文（启动器安装它们）
-  sites.rs       需要窗口的站点名单
-```
+主程序在 [src/](src)，CLI 和 MCP 共用 [Runner](src/mcp/mod.rs)。桌面启动器 [launcher/](launcher) 是独立的 Rust crate。完整目录树、调用链、启动配置查找规则和按问题定位的回归套件见 [架构与维护索引](docs/architecture.md)。
 
 ## 操作手册
 
@@ -340,16 +337,14 @@ src/
 
 ## 测试
 
-单元测试用 `cargo test`。
-
-回归测试在 [`tests/`](tests)：10 组 Python 脚本（命令行、MCP、开发模式、操作差分、表单、折叠、弹层与 shadow DOM、滚动、页面冻结后的恢复、多标签页），用真实的 Chrome 或 Edge 对着本地测试页面跑，页面和脚本都在同一个文件夹里。一条命令全跑：
-
-```
-python tests/run_all.py target/release/aib.exe            # 全部
-python tests/run_all.py target/release/aib.exe fold_test   # 只跑一组
+```powershell
+cargo test --locked --release -j 2
+cargo build --locked --release -j 2
+python tests/run_all.py target/release/aib.exe             # 全部回归
+python tests/run_all.py target/release/aib.exe fold_test   # 指定套件
 ```
 
-脚本自己起一个本地静态服务、用临时浏览器配置，结束时关掉自己的会话；任何一组不是 `ALL PASS` 就以非零码退出。`.github/workflows/ci.yml` 在每次推送和拉取请求时跑 `cargo test` 加这套回归（Windows 运行器，自带 Chrome 和 Edge）。`tests/` 里其他探针、基准和访问真实网站的脚本只在本机，不进仓库。
+[回归入口](tests/run_all.py) 使用本地页面和真实 Chrome 或 Edge，临时隔离会话、浏览器配置及证据。套件必须正常退出、输出 `ALL PASS` 且没有失败行。若正在使用标准 release 目录中的程序，按 [独立构建与验证流程](docs/architecture.md#验证与清理) 测试。
 
 ## 安全原则
 
