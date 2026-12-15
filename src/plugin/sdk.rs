@@ -105,7 +105,9 @@ impl<'a> Gate<'a> {
     fn check(&self) -> Result<()> {
         let id = &self.manifest.id;
         ensure!(
-            self.db.active(id)? == self.hash && !self.db.cancelled(id, self.task)?,
+            self.db.available(self.hash)?
+                && self.db.active(id)? == self.hash
+                && !self.db.cancelled(id, self.task)?,
             "plugin changed or task cancelled"
         );
         let write = if let Some(grant) = &self.approval {

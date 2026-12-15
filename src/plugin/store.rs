@@ -19,6 +19,7 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS versions(id TEXT,version TEXT,hash TEXT UNIQUE,parent TEXT,installed INTEGER DEFAULT 0,PRIMARY KEY(id,version));
         CREATE TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, hash TEXT,pinned INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS quarantine(hash TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT,task TEXT,cancelled INTEGER DEFAULT 0,PRIMARY KEY(id,task));
         CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT,hash TEXT);")?;
         audit::initialize(&db)?;
@@ -37,6 +38,12 @@ impl Store {
         let old = super::evolution::latest(&self.events(id)?);
         let active = self.active(id)?;
         let state = f(old.clone(), &active)?;
+        if state["phase"] == "quarantined" {
+            tx.execute(
+                "INSERT OR IGNORE INTO quarantine(hash) VALUES(?)",
+                [&active],
+            )?;
+        }
         if state != old {
             Self::append(
                 &tx,
@@ -109,6 +116,13 @@ impl Store {
         Ok(pkg)
     }
 
+    pub fn available(&self, hash: &str) -> Result<bool> {
+        Ok(!self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM quarantine WHERE hash=?)",
+            [hash],
+            |r| r.get::<_, bool>(0),
+        )?)
+    }
     pub fn active(&self, id: &str) -> Result<String> {
         Ok(self
             .db
@@ -194,7 +208,7 @@ impl Store {
         );
         let hash = self.candidate(pkg, Some(&prior.version), reason)?;
         // The same activation check also protects direct enable, rollback and SSH sync.
-        self.switch("update", &m.id, &hash, Some(base), None)
+        self.switch("update", &m.id, &hash, Some(base), None, None)
     }
 
     pub fn list(&self) -> Result<Value> {
@@ -204,27 +218,35 @@ impl Store {
     }
 
     pub fn change(&self, op: &str, id: &str, hash: &str) -> Result<Value> {
-        self.switch(op, id, hash, None, None)
+        self.switch(op, id, hash, None, None, None)
     }
 
     pub fn reviewed_enable(&self, id: &str, hash: &str, approved: &str) -> Result<Value> {
         ensure!(hash == approved, "approval must match the reviewed digest");
-        self.switch("enable", id, hash, None, Some(approved))
+        self.switch("enable", id, hash, None, Some(approved), None)
     }
 
-    fn switch(
+    pub(super) fn switch(
         &self,
         op: &str,
         id: &str,
         hash: &str,
         base: Option<&str>,
         approval: Option<&str>,
+        work: Option<&Value>,
     ) -> Result<Value> {
         let old = self.active(id)?;
         let tx = self.db.unchecked_transaction()?;
+        if let Some(expected) = work {
+            ensure!(
+                super::evolution::latest(&self.events(id)?) == *expected,
+                "work changed"
+            );
+        }
         let mut increase = false;
         // Revocation must work even for damaged snapshots and failed retests.
         if !matches!(op, "disable" | "remove" | "unpin") {
+            ensure!(self.available(hash)?, "quarantined version");
             let pkg = self.snapshot(hash)?;
             ensure!(pkg.manifest.id == id, "wrong plugin");
             let events = self.evidence(id, hash, None, None)?;
@@ -328,6 +350,16 @@ impl Store {
             detail["reviewed"] = json!(approval.is_some());
         }
         Self::append(&tx, id, hash, op, detail.clone())?;
+        if let Some(s) = work {
+            let mut next = s.clone();
+            next["phase"] = json!(if op == "rollback" {
+                "rolled_back"
+            } else {
+                "released"
+            });
+            next["active"] = json!(hash);
+            Self::append(&tx, id, hash, "evolution", next)?;
+        }
         tx.commit()?;
         Ok(detail)
     }

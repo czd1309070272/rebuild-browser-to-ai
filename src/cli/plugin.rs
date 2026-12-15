@@ -26,7 +26,13 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
-    let id = args.get(1).context("missing plugin id")?;
+    let matched;
+    let id = if args.get(1).is_some_and(|s| s == "--match") {
+        matched = crate::plugin::resolve_match(args)?;
+        &matched
+    } else {
+        args.get(1).context("missing plugin id")?
+    };
     let name = flag(args, "--session")
         .map(str::to_owned)
         .or_else(|| std::env::var("AIB_SESSION").ok())

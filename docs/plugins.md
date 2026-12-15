@@ -89,6 +89,18 @@ aib plugin report order-lines
 - 每个插件 ID 只允许一个开发任务。可传 `--benefit-ms` 和 `--cost-ms` 比较预估收益和开发成本。默认时间窗 1800 秒、上报 Token 上限 12000，可用 `--seconds` 和 `--max-tokens` 调整。按 Agent 声明累计，不读取模型账单。首次尝试后最多修复两轮。
 - `draft` 和 `repair` 可导出新目录。修复沿用上一候选源码，默认递增补丁号。每次 submit 重新验证。仅 `ready` 可进入晋级。在验证中断超过 120 秒后用 `plugin recover ID` 转回修复或耗尽，不自动重放业务操作。任务状态和失败摘要见 history。没有后台模型进程。
 
+## M9 按需复用与回退
+
+`plugin run --match --task "filter lines" --component button --target 3 --file terms.txt` 从控制端已启用清单按任务关键词、组件筛选。零匹配或多匹配时暂停。唯一匹配仍走执行端的摘要和授权检查，不自动放宽设备策略。不同 Agent 可复用同一注册库。
+
+本机操作员审核后可用 `plugin release ID --approve-digest HASH` 晋级 ready 候选。需要自动晋级时，独立管理身份在执行机 AIB_HOME/plugins/releases.json 预配规则，再由调用者给 submit 加 `--auto`。示例仅授权初装，升级用准确的活动摘要替换空 base。未隔离开发身份时使用人工审核。规则匹配不会批准扩大既有权限，也不授予业务写入权。
+
+```json
+[{"plugin":"order-lines","base":"","capability":"records.v1","component":"table","permissions":["records.read"]}]
+```
+
+确认正确性退化后由调用方执行 `plugin regression ID --digest HASH`。宿主核对当前摘要，隔离该版本并尝试回滚到上一次激活前的已安装版本。无合规旧版、版本固定、权限扩大或报告无效时保留隔离。隔离按摘要生效，后续需发布新摘要。网页上的既有操作须单独核对。
+
 ## Agent 迭代与版本晋级
 
 手动管理仍可用以下命令。整体设计见[自主进化方案](plugin-architecture.md#61-自主进化流程)。

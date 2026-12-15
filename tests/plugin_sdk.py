@@ -74,6 +74,11 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert result["matched"] == 1, result
                 if plugin=="filter-lines":
                     assert result["records"] == ["Collapse / expand"]
+                    matched = cmd.copy()
+                    matched[matched.index(plugin):matched.index(plugin)+1] = ["--match","--task","filter lines","--component","button"]
+                    assert json.loads(run(*matched))["digest"] == result["digest"]
+                    matched[matched.index("button")]="canvas"
+                    run(*matched,fail=True)
                     assert "Collapse / expand" not in run("plugin","history",plugin,home=home)
                 run(*cmd,"--apply",fail=True)
                 if plugin == "batch-select":

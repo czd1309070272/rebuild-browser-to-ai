@@ -62,4 +62,24 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(cli("report",name))==i+1
         cli("draft",name,home/"extra",fail=True)
     assert not cli("discover")
+    first = cli("work","fixed")["candidate"]
+    cli("release","fixed",fail=True)
+    cli("release","fixed","--approve-digest","bad",fail=True)
+    assert cli("release","fixed","--approve-digest",first)["phase"]=="released"
+    assert cli("discover","--task","fixed","--component","button")[0]["id"]=="fixed"
+    assert observe("fixed","slow","next")=="draft"
+    folder=home/"upgrade"
+    cli("draft","fixed",folder)
+    (folder/"main.js").write_text(valid+"\n// stable revision")
+    config = [dict(plugin="fixed",base=first,capability="records.v1",component="button",
+                   permissions=["records.read"])]
+    (home/"plugins/releases.json").write_text(json.dumps(config))
+    second=cli("submit","fixed",folder,"--task-id","next","--tokens","100","--auto")
+    assert second["phase"]=="released",second
+    cli("regression","fixed","--digest",first,fail=True)
+    assert cli("regression","fixed","--digest",second["candidate"])["phase"]=="rolled_back"
+    assert cli("inspect","fixed")["version"]=="0.1.1"
+    cli("enable","fixed@0.1.2",fail=True)
+    assert cli("regression","fixed","--digest",first)["phase"]=="quarantined"
+    assert not cli("discover")
 print("ALL PASS")

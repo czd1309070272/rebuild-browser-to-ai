@@ -214,7 +214,7 @@ pub fn command(db: &mut Store, args: &[String]) -> Result<Value> {
                 return Ok(claim);
             }
             let result = db.candidate(&pkg, None, claim["taskId"].as_str().unwrap());
-            db.transition(id, |mut s, active| {
+            let done = db.transition(id, |mut s, active| {
                 if s != claim {
                     return Ok(s);
                 }
@@ -237,7 +237,11 @@ pub fn command(db: &mut Store, args: &[String]) -> Result<Value> {
                     "repair"
                 };
                 Ok(set(s, phase))
-            })
+            })?;
+            if done["phase"] == "ready" && args.iter().any(|s| s == "--auto") {
+                return super::release::release(db, id, done, None);
+            }
+            Ok(done)
         }
         "recover" => db.transition(id, |s, _| {
             ensure!(
