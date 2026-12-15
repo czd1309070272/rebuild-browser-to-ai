@@ -38,7 +38,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
 ├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源
 ├── src/
-│   ├── plugin/                     package 清单、planner 计算与复核、store 版本与审计
+│   ├── plugin/                     package 清单、planner 计算与复核、policy 设备与任务授权、run 执行、store 版本与审计
 │   ├── main.rs                     程序入口
 │   ├── cli/
 │   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由
@@ -86,7 +86,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 ## 验证与清理
 
-插件 M0 的独立基线可用 `python -B tests/plugin_baseline.py target-dev/release/aib.exe 200` 复测。合成多选框保留一个原选项，逐条调用 CLI，检查总数和零提交。开发机首轮 40.75 秒，仅供同条件对照。用 [权限探针](../scripts/check-aib-access.ps1) 的 `-ProtectedFiles` 指定待保护文件。当前仓库对开发身份可写，探针按预期拒绝认定为受保护安装。正式部署需另设受限身份，再验证父目录和服务配置。
+插件运行策略位于 `AIB_HOME/plugins/policy.json`。`store/audit.rs` 为 `plugins/registry.sqlite` 创建查询索引和已验证链头缓存。全套回归包含 3 项 CLI 基线冒烟测试。插件 M0 的独立基线可用 `python -B tests/plugin_baseline.py target-dev/release/aib.exe 200` 复测。合成多选框保留一个原选项，逐条调用 CLI，检查总数和零提交。开发机首轮 40.75 秒，仅供同条件对照。用 [权限探针](../scripts/check-aib-access.ps1) 的 `-ProtectedFiles` 指定待保护文件。当前仓库对开发身份可写，探针按预期拒绝认定为受保护安装。正式部署需另设受限身份，再验证父目录和服务配置。
 
 从仓库根目录运行。需要 Rust stable、Python 3.9+、支持 ssh-keygen -Y 的 OpenSSH、Chrome 或 Edge。下面的 PowerShell 命令使用独立输出目录，避免覆盖当前安装的版本。
 

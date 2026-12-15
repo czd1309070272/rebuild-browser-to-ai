@@ -49,6 +49,8 @@ def verify(args, checkpoint):
 def sign(args):
     # Keep this directory under the auditor's control, separate from DB exports.
     folder = args.checkpoint.resolve().parent
+    if args.db.resolve().parent in (folder, args.key.resolve().parent, args.signers.resolve().parent):
+        raise ValueError("keep audit material separate from the database directory")
     device = hashlib.sha256(args.device.encode()).hexdigest()
     latest = folder / (device + ".latest")
     lock = folder / (device + ".lock")

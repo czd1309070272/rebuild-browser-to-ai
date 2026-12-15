@@ -35,8 +35,12 @@ pub fn worker() -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(2);
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() > deadline)));
     let ctx = rquickjs::Context::full(&rt)?;
-    let script = format!("'use strict';\n{source}\n;JSON.stringify(plan({data}))");
-    let result = ctx.with(|c| c.eval::<String, _>(script))?;
+    let script = format!("'use strict';\n{source}\n;JSON.stringify(plan(__aib_input))");
+    let result = ctx.with(|c| {
+        let input = c.json_parse(data.to_string())?;
+        c.globals().set("__aib_input", input)?;
+        c.eval::<String, _>(script)
+    })?;
     ensure!(result.len() <= 16384, "oversize result");
     let indices: Vec<Option<usize>> = serde_json::from_str(&result)?;
     serde_json::to_writer(std::io::stdout(), &indices)?;

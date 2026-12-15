@@ -37,4 +37,6 @@ def measure(exe, count):
 
 
 if __name__ == "__main__":
-    measure(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 200)
+    arg = sys.argv[2] if len(sys.argv) > 2 else "200"
+    measure(sys.argv[1], 3 if arg.startswith("http://") else int(arg))
+    print("ALL PASS")

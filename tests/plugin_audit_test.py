@@ -31,6 +31,7 @@ with tempfile.TemporaryDirectory() as tmp:
         result = subprocess.run(command, capture_output=True)
         assert result.returncode and reason in result.stderr, result.stderr
 
+    refused(cmd[:-1] + [db.parent / "bad.json"] + sign + ["--initial"], b"separate")
     refused(second, b"--initial")
     refused(second + ["--initial"], b"already initialized")
     refused(second + previous + ["--identity", "wrong"], b"failed")

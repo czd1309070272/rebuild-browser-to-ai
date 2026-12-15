@@ -44,7 +44,7 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
                 .any(|s| s == "selection.append"),
         "permission denied"
     );
-    let events = db.events(id)?;
+    let events = db.evidence(id, &hash, Some(task), None)?;
     ensure!(
         events
             .iter()

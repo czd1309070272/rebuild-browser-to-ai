@@ -1,4 +1,5 @@
 //! Local development registry. No dependency on browser or transport.
+mod audit;
 use super::package::{Package, digest};
 use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -20,30 +21,8 @@ impl Store {
         CREATE TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, hash TEXT,pinned INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT,task TEXT,cancelled INTEGER DEFAULT 0,PRIMARY KEY(id,task));
         CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT,hash TEXT);")?;
+        audit::initialize(&db)?;
         Ok(Self { db, root })
-    }
-
-    pub fn events(&self, id: &str) -> Result<Vec<Value>> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT body,hash FROM events ORDER BY seq")?;
-        let mut rows = stmt.query([])?;
-        let mut prev = String::new();
-        let mut events = vec![];
-        while let Some(row) = rows.next()? {
-            let body: String = row.get(0)?;
-            let hash: String = row.get(1)?;
-            let value: Value = serde_json::from_str(&body)?;
-            ensure!(
-                digest(body.as_bytes()) == hash && value["prev"] == prev,
-                "broken audit chain"
-            );
-            if id.is_empty() || value["id"] == id {
-                events.push(value);
-            }
-            prev = hash;
-        }
-        Ok(events)
     }
 
     pub fn event(&self, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
@@ -218,7 +197,7 @@ impl Store {
         if !matches!(op, "disable" | "remove" | "unpin") {
             let pkg = self.snapshot(hash)?;
             ensure!(pkg.manifest.id == id, "wrong plugin");
-            let events = self.events(id)?;
+            let events = self.evidence(id, hash, None, None)?;
             if matches!(op, "enable" | "rollback" | "update") {
                 // Disabling or removing a version must not erase its permission ceiling.
                 let previous = events

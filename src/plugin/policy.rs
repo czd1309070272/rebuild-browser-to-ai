@@ -42,7 +42,7 @@ fn fresh(event: &Value) -> bool {
 
 pub fn grant(db: &Store, id: &str, preview: &str, task: &str) -> Result<Value> {
     let hash = db.active(id)?;
-    let events = db.events(id)?;
+    let events = db.evidence(id, &hash, Some(task), Some(preview))?;
     ensure!(
         !events
             .iter()

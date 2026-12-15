@@ -23,6 +23,10 @@ def cli(*args, fail=False):
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
     env = dict(os.environ, AIB_HOME=str(root / "home"))
+    payload = ["function plan({input}){return [input[0].length]}", {"input":["a\u2028b\u2029c"]}]
+    output = subprocess.check_output([exe, "__plugin_worker"], env=env,
+                                     input=json.dumps(payload, ensure_ascii=False).encode())
+    assert json.loads(output) == [5]
     cli("init", "sample")
     source = root / "sample" / "main.js"
     original = source.read_text(encoding="utf8")
@@ -152,7 +156,14 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("disable", "sample")
     assert not cli("discover")
     conn = sqlite3.connect(root / "home" / "plugins" / "registry.sqlite")
+    assert conn.execute("SELECT seq FROM checked_head").fetchone()[0] > 1
+    for change in ["DELETE FROM events WHERE seq=1",
+                   "INSERT OR REPLACE INTO events VALUES(1,'{}','invalid')"]:
+        conn.execute(change)
+        assert not conn.execute("SELECT * FROM checked_head").fetchall()
+        conn.rollback()
     conn.execute("UPDATE events SET body='{}' WHERE seq=1")
+    assert not conn.execute("SELECT * FROM checked_head").fetchall()
     conn.commit()
     conn.close()
     cli("history", "sample", fail=True)

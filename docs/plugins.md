@@ -80,16 +80,16 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 
 ## 当前限制
 
-开发身份仍可写源码和用户目录。正式受保护安装需单独配置受限身份、只读内核和独立审计存储。内置本地哈希链，外部签名需由独立审计方配置。版本切换或取消在批次边界停止旧任务，恢复需先回读再发起新任务。级联组件只处理现有筛选结果，不自动遍历虚拟列表或跨站点授予权限。
+开发身份仍可写源码和用户目录。正式受保护安装需单独配置受限身份、只读内核和独立审计存储。日常操作按索引查找测试记录、激活和任务凭据，只复核本机已校验链头之后的事件。更新、删除或替换旧记录会使缓存失效。`history` 和独立验签始终全链检查。缓存依赖本机 SQLite 和触发器完好，无法防止有数据库管理权的人伪造历史。内置本地哈希链，外部签名需由独立审计方配置。版本切换或取消在批次边界停止旧任务，恢复需先回读再发起新任务。级联组件只处理现有筛选结果，不自动遍历虚拟列表或跨站点授予权限。
 
 ## 外部签名检查点
 
-使用 [独立审计工具](../scripts/plugin-audit.py) 在受信任审计机上对一致的 SQLite 备份做检查。审计私钥、可信签名人清单和最新检查点由审计方单独保管，勿放在 Agent 可写目录。每台设备固定使用同一个受保护的检查点目录，保留并备份其中的 `.latest`。首次用 `--initial`，续签强制验证最新检查点签名和历史连续性。更换目录或删除状态会失去防重复初始化保护。异常中断后，先核对签名和最新状态、确认无签名进程，再清理遗留 `.lock` 目录。用设备的稳定标识，避免跨设备误验。
+使用 [独立审计工具](../scripts/plugin-audit.py) 在受信任审计机上对一致的 SQLite 备份做检查。审计私钥、可信签名人清单和最新检查点由审计方单独保管，勿放在 Agent 可写目录。签名工具会拒绝与数据库同目录的密钥、签名人清单或检查点。每台设备固定使用同一个受保护的检查点目录，保留并备份其中的 `.latest`。首次用 `--initial`，续签强制验证最新检查点签名和历史连续性。更换目录或删除状态会失去防重复初始化保护。异常中断后，先核对签名和最新状态、确认无签名进程，再清理遗留 `.lock` 目录。用设备的稳定标识，避免跨设备误验。
 
 ```text
-python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json sign --initial --key audit-key --signers allowed_signers --identity auditor
-python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day2.json sign --previous-checkpoint day1.json --key audit-key --signers allowed_signers --identity auditor
-python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json verify --signers allowed_signers --identity auditor
+python scripts/plugin-audit.py exports/registry.sqlite --device test-pc --checkpoint day1.json sign --initial --key audit-key --signers allowed_signers --identity auditor
+python scripts/plugin-audit.py exports/registry.sqlite --device test-pc --checkpoint day2.json sign --previous-checkpoint day1.json --key audit-key --signers allowed_signers --identity auditor
+python scripts/plugin-audit.py exports/registry.sqlite --device test-pc --checkpoint day1.json verify --signers allowed_signers --identity auditor
 ```
 
 可信签名人文件每行由身份名（如 auditor）、空格和 OpenSSH 公钥组成。首次签名建立信任起点。验签时同时校验 .sig、设备、序号、内容摘要、前向关联和已签名位置。signed_through 是签名覆盖的最后一条，之后的事件仅核对链内一致性。部署方决定签名频率，保护最新签名文件免于替换。工具不会在运行机生成生产密钥或自动上传记录。

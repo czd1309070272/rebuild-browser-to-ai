@@ -189,7 +189,7 @@ pub fn task(req: &Value) -> Result<Value> {
     let key = req["task"].as_str().context("missing task")?;
     let db = Store::open()?;
     let last = db
-        .events(id)?
+        .evidence(id, "", Some(key), None)?
         .into_iter()
         .rev()
         .find(|e| {

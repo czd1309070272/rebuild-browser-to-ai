@@ -1,4 +1,6 @@
 //! Applied only inside the short-lived worker, before it reads any plugin data.
+//! These OS limits do not prevent network access or file reads. That boundary
+//! depends on QuickJS not exposing I/O APIs to the plugin.
 use std::{
     io,
     mem::size_of,
