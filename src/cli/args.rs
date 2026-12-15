@@ -37,6 +37,7 @@ pub fn uses_target(args: &Value) -> bool {
 }
 
 pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page as text; ids like [12 ...] are used by click/type/select):
+  aib plugin help                 local plugin lifecycle and verification
 
   aib open <url>                  open a page
   aib read [--page N] [--section N]

@@ -15,7 +15,7 @@ Comments  | [4 textarea name="f_104"]
 [5 toggle checkbox name="agree"] I agree to the terms
 ```
 
-[架构与目录树](docs/architecture.md) · [维护约定](AGENTS.md) · [插件设计草案](docs/plugin-architecture.md)
+[架构与目录树](docs/architecture.md) · [维护约定](AGENTS.md) · [插件使用](docs/plugins.md) · [插件设计草案](docs/plugin-architecture.md)
 
 ## 特点
 

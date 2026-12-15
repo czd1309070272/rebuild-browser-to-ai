@@ -1,0 +1,211 @@
+//! Local development registry. No dependency on browser or transport.
+use super::package::{Package, digest};
+use anyhow::{Context, Result, ensure};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf};
+
+pub struct Store {
+    db: Connection,
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn open() -> Result<Self> {
+        let root = crate::home::root().join("plugins");
+        fs::create_dir_all(root.join("objects"))?;
+        let db = Connection::open(root.join("registry.sqlite"))?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("CREATE TABLE IF NOT EXISTS versions(id TEXT,version TEXT,hash TEXT UNIQUE,parent TEXT,installed INTEGER DEFAULT 0,PRIMARY KEY(id,version));
+        CREATE TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, hash TEXT,pinned INTEGER DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY,body TEXT,hash TEXT);")?;
+        Ok(Self { db, root })
+    }
+
+    pub fn events(&self, id: &str) -> Result<Vec<Value>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT body,hash FROM events ORDER BY seq")?;
+        let mut rows = stmt.query([])?;
+        let mut prev = String::new();
+        let mut events = vec![];
+        while let Some(row) = rows.next()? {
+            let body: String = row.get(0)?;
+            let hash: String = row.get(1)?;
+            let value: Value = serde_json::from_str(&body)?;
+            ensure!(
+                digest(body.as_bytes()) == hash && value["prev"] == prev,
+                "broken audit chain"
+            );
+            if id.is_empty() || value["id"] == id {
+                events.push(value);
+            }
+            prev = hash;
+        }
+        Ok(events)
+    }
+
+    pub fn event(&self, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        Self::append(&tx, id, hash, op, detail)?;
+        tx.commit()?;
+        Ok(())
+    }
+    fn append(tx: &Connection, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
+        let prev: String = tx
+            .query_row(
+                "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_millis() as u64;
+        let body = json!({"time_ms":now,"prev":prev,"id":id,"digest":hash,"op":op,"detail":detail,
+            "host":env!("CARGO_PKG_VERSION"),"actor":"unverified local caller"})
+        .to_string();
+        tx.execute(
+            "INSERT INTO events(body,hash) VALUES(?,?)",
+            params![body, digest(body.as_bytes())],
+        )?;
+        Ok(())
+    }
+
+    pub fn snapshot(&self, hash: &str) -> Result<Package> {
+        ensure!(
+            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
+            "invalid digest"
+        );
+        let bytes = fs::read(self.root.join("objects").join(hash))?;
+        ensure!(digest(&bytes) == hash, "snapshot changed");
+        let pkg: Package = serde_json::from_slice(&bytes)?;
+        pkg.validate()?;
+        Ok(pkg)
+    }
+
+    pub fn active(&self, id: &str) -> Result<String> {
+        Ok(self
+            .db
+            .query_row("SELECT hash FROM active WHERE id=?", [id], |r| r.get(0))
+            .optional()?
+            .unwrap_or_default())
+    }
+
+    pub fn resolve(&self, key: &str) -> Result<String> {
+        let hash = if let Some((id, v)) = key.split_once('@') {
+            self.db
+                .query_row(
+                    "SELECT hash FROM versions WHERE id=? AND version=?",
+                    params![id, v],
+                    |r| r.get(0),
+                )
+                .context("unknown version")?
+        } else {
+            self.active(key)?
+        };
+        ensure!(!hash.is_empty(), "plugin not enabled");
+        Ok(hash)
+    }
+
+    pub fn candidate(
+        &mut self,
+        pkg: &Package,
+        parent: Option<&str>,
+        reason: &str,
+    ) -> Result<String> {
+        let m = &pkg.manifest;
+        let bytes = pkg.bytes()?;
+        let hash = digest(&bytes);
+        let path = self.root.join("objects").join(&hash);
+        if !path.exists() {
+            use std::io::Write;
+            let mut f = fs::File::create_new(&path)?;
+            f.write_all(&bytes)?;
+            f.sync_all()?;
+        }
+        self.snapshot(&hash)?;
+        let base = if let Some(p) = parent {
+            self.resolve(&format!("{}@{p}", m.id))?
+        } else {
+            self.active(&m.id)?
+        };
+        self.db.execute("INSERT INTO versions(id,version,hash,parent) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING",params![m.id,m.version,hash,base]).context("version already has different content")?;
+        self.event(
+            &m.id,
+            &hash,
+            "candidate",
+            json!({"version":m.version,"parent":base,"reason":reason}),
+        )?;
+        let result = super::planner::verify(pkg);
+        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"suite":"selection-1","sdk":1,"policy":1}))?;
+        result?;
+        Ok(hash)
+    }
+
+    pub fn list(&self) -> Result<Value> {
+        let mut s=self.db.prepare("SELECT v.id,v.version,v.hash,v.parent,v.installed,a.pinned FROM versions v LEFT JOIN active a ON a.hash=v.hash ORDER BY v.rowid")?;
+        let rows=s.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?,"digest":r.get::<_,String>(2)?,"parent":r.get::<_,String>(3)?,"installed":r.get::<_,bool>(4)?,"enabled":r.get::<_,Option<bool>>(5)?.is_some(),"pinned":r.get::<_,Option<bool>>(5)?})))?;
+        Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
+    }
+
+    pub fn change(&self, op: &str, id: &str, hash: &str) -> Result<Value> {
+        let old = self.active(id)?;
+        let pkg = self.snapshot(hash)?;
+        ensure!(pkg.manifest.id == id, "wrong plugin");
+        let events = self.events(id)?;
+        ensure!(
+            events
+                .iter()
+                .rev()
+                .find(|e| e["op"] == "test" && e["digest"] == hash)
+                .is_some_and(|e| e["detail"]["pass"] == true),
+            "missing passing report"
+        );
+        let tx = self.db.unchecked_transaction()?;
+        let pinned: bool = tx
+            .query_row("SELECT pinned FROM active WHERE id=?", [id], |r| r.get(0))
+            .optional()?
+            .unwrap_or(false);
+        let installed: bool = tx.query_row(
+            "SELECT installed FROM versions WHERE id=? AND hash=?",
+            params![id, hash],
+            |r| r.get(0),
+        )?;
+        if matches!(op, "enable" | "rollback" | "update") && pinned && old != hash {
+            tx.rollback()?;
+            self.event(id, hash, "denied", json!({"op":op,"reason":"pinned"}))?;
+            anyhow::bail!("version pinned");
+        }
+        match op {
+            "install" | "remove" => {
+                ensure!(op != "remove" || old != hash, "disable first");
+                tx.execute(
+                    "UPDATE versions SET installed=? WHERE hash=?",
+                    params![op == "install", hash],
+                )?;
+            }
+            "enable" | "rollback" | "update" => {
+                ensure!(installed, "install first");
+                tx.execute("INSERT INTO active(id,hash) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash",params![id,hash])?;
+            }
+            "pin" | "unpin" => {
+                ensure!(old == hash, "expected active version");
+                tx.execute(
+                    "UPDATE active SET pinned=? WHERE id=?",
+                    params![op == "pin", id],
+                )?;
+            }
+            "disable" => {
+                ensure!(old == hash, "expected active version");
+                tx.execute("DELETE FROM active WHERE id=?", [id])?;
+            }
+            _ => anyhow::bail!("unknown operation"),
+        }
+        let detail = json!({"before":old,"after":self.active(id)?,"op":op,"digest":hash});
+        Self::append(&tx, id, hash, op, detail.clone())?;
+        tx.commit()?;
+        Ok(detail)
+    }
+}

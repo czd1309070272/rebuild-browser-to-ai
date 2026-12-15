@@ -143,3 +143,6 @@ aib visual-diff home [--save]        需要 AIB_VISION=1
 - `the aib background process did not start (see ...log)`：后台进程没起来。读那个日志文件；常见原因是 Chrome / Edge 找不到（用 `AIB_CHROME` 指向它）。
 - `... did not finish within 90 s and was abandoned`：这一步被放弃，`aib read` 看现状，或重新 `open`。
 - 想从头来：`aib stop`，再 `aib open <url>`。
+
+## Selection plugins
+Use `aib plugin discover --task TEXT` for matching enabled local planners. See `aib plugin help` for lifecycle commands. Only test and install trusted code. Discovery does not authorize browser changes.

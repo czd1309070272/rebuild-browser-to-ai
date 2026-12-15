@@ -8,6 +8,7 @@ mod dev;
 mod evidence;
 mod home;
 mod mcp;
+mod plugin;
 mod reform;
 mod session;
 mod sites;
@@ -17,9 +18,24 @@ use anyhow::{Result, bail};
 use session::Session;
 use std::time::Instant;
 
+fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("__plugin_worker") {
+        return plugin::worker();
+    }
+    run()
+}
+
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn run() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
+    if args.first().is_some_and(|s| s == "plugin") {
+        if args.len() == 1 || matches!(args[1].as_str(), "help" | "--help") {
+            println!("{}", plugin::HELP);
+        } else {
+            println!("{}", plugin::command(&args[1..])?);
+        }
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("mcp") {
         // `aib mcp --remote NAME` (or AIB_REMOTE): the tools work on that other computer's browsers
         let target = args.windows(2).find(|pair| pair[0] == "--remote").map(|pair| pair[1].as_str());

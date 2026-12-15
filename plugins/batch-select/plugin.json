@@ -1,0 +1,13 @@
+{
+  "id": "batch-select",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "entry": "main.js",
+  "description": "按完整路径或唯一名称追加名单，保留已选项",
+  "permissions": ["selection.read", "selection.append"],
+  "requires": ["selection.v1"],
+  "activation": {
+    "tasks": ["批量选择", "按名单追加", "批量添加员工"],
+    "components": ["multi-select", "cascader"]
+  }
+}

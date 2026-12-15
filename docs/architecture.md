@@ -2,7 +2,7 @@
 
 [使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md)
 
-AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。插件运行时尚未实现。
+AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[选择插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
 ## 一次页面操作经过哪里
 
@@ -38,6 +38,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
 ├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源
 ├── src/
+│   ├── plugin/                     package 清单、planner 计算与复核、store 版本与审计
 │   ├── main.rs                     程序入口
 │   ├── cli/
 │   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由
@@ -62,6 +63,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── launcher/src/                   app 页面、run 命令、files 文件与技能、kit/theme UI
 ├── scripts/install-aib-server.ps1   Windows 被控端安装脚本
 ├── skills/{aib-cli,aib-mcp}/       启动器编译时嵌入的技能原文
+├── plugins/                       可独立更新的插件样例
 ├── docs/                           当前架构和设计提案
 └── tests/                          run_all.py、回归脚本和本地页面夹具
 ```
