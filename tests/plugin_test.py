@@ -98,6 +98,17 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("promote", "sample", "--base", promoted, "--reason", "expanded", fail=True)
     assert cli("inspect", "sample")["version"] == "0.4.0"
     assert cli("history", "sample")[-1]["op"] == "denied"
+    wider = cli("test", "sample")["digest"]
+    cli("install", "sample", "--digest", wider)
+    cli("enable", "sample@0.5.0", fail=True)
+    cli("enable", "sample@0.5.0", "--approve-digest", first, fail=True)
+    cli("rollback", "sample", "--to", "0.1.0", fail=True)
+    assert cli("inspect", "sample")["version"] == "0.4.0"
+    cli("disable", "sample")
+    cli("enable", "sample@0.5.0", fail=True)
+    cli("enable", "sample@0.5.0", "--approve-digest", wider)
+    assert cli("history", "sample")[-1]["detail"]["reviewed"]
+    cli("enable", "sample@0.4.0")
     (root / "home" / "plugins" / "objects" / promoted).write_text("modified")
     cli("inspect", "sample", fail=True)
     cli("disable", "sample")

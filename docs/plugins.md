@@ -18,6 +18,10 @@ if ($LASTEXITCODE) { throw "verification failed" }
 
 `test` 运行内置的 200 行与异常样本，校验唯一匹配、同名、重复、禁用与已选项。`--parent 0.1.0` 指定父版本，默认用当前活动版本。请勿在 `--reason` 中写入名单、凭据或其他敏感信息。`report ID@VERSION` 查询测试结果。`diff ID V1 V2` 显示清单和逐行源码差异。`pin ID` 固定当前版本，`unpin ID` 解锁。`rollback ID --to VERSION` 只切换已安装且通过测试的版本。`disable ID` 后可 `remove ID@VERSION`，保留历史。
 
+## 权限变更
+
+首次 enable 建立该 ID 的权限基线。后续 enable、rollback、promote 和 SSH 同步统一经过激活检查。禁用或移除不清空历史权限基线。权限收窄后切回旧版也算扩权。遇到拒绝时先在执行机用 `plugin inspect ID@VERSION` 及 `plugin diff ID V1 V2` 核对清单与源码。用户明确批准该摘要后，才可在执行机运行 `aib plugin enable ID@VERSION --approve-digest HASH`。SSH 同步脚本不自动批准。摘要确认用于指定审查对象，同身份调用者仍需依靠系统权限隔离。
+
 ## 插件接口与边界
 
 - 当前只支持 `selection.v1`。清单和单文件 JS 见 [batch-select](../plugins/batch-select)。函数 `plan({input, options})` 接收字符串数组和带 path、disabled 的选项，按每条输入返回零基下标或 null。宿主独立核对匹配关系。插件没有浏览器、网络、模块加载或文件接口。

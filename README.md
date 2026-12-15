@@ -328,6 +328,10 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 | `AIB_HOME` | aib 存会话（端口、日志）和证据的根目录，默认 `%USERPROFILE%\.aib` |
 | `AIB_EVIDENCE` | `off`，或证据记录的目录 |
 
+## 插件命令
+
+`aib plugin help` 列出管理命令。用 `plugin discover --task TEXT` 查找已启用的插件，`plugin run ID --target N --file PATH --preview` 预览。权限扩大时，直接启用、回滚与 SSH 同步均要求在执行端另行审核。详见 [插件开发与授权](docs/plugins.md)。
+
 ## 代码结构
 
 主程序在 [src/](src)，CLI 和 MCP 共用 [Runner](src/mcp/mod.rs)。桌面启动器 [launcher/](launcher) 是独立的 Rust crate。完整目录树、调用链、启动配置查找规则和按问题定位的回归套件见 [架构与维护索引](docs/architecture.md)。

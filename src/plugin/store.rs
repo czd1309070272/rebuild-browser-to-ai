@@ -184,17 +184,8 @@ impl Store {
             "expected a newer version"
         );
         let hash = self.candidate(pkg, Some(&prior.version), reason)?;
-        if !m.permissions.iter().all(|p| prior.permissions.contains(p)) {
-            self.event(
-                &m.id,
-                &hash,
-                "denied",
-                json!({"op":"promote","reason":"permission increase"}),
-            )?;
-            anyhow::bail!("permission increase needs explicit review")
-        }
-        self.change("install", &m.id, &hash)?;
-        self.switch("update", &m.id, &hash, Some(base))
+        // The same activation check also protects direct enable, rollback and SSH sync.
+        self.switch("update", &m.id, &hash, Some(base), None)
     }
 
     pub fn list(&self) -> Result<Value> {
@@ -204,16 +195,55 @@ impl Store {
     }
 
     pub fn change(&self, op: &str, id: &str, hash: &str) -> Result<Value> {
-        self.switch(op, id, hash, None)
+        self.switch(op, id, hash, None, None)
     }
 
-    fn switch(&self, op: &str, id: &str, hash: &str, base: Option<&str>) -> Result<Value> {
+    pub fn reviewed_enable(&self, id: &str, hash: &str, approved: &str) -> Result<Value> {
+        ensure!(hash == approved, "approval must match the reviewed digest");
+        self.switch("enable", id, hash, None, Some(approved))
+    }
+
+    fn switch(
+        &self,
+        op: &str,
+        id: &str,
+        hash: &str,
+        base: Option<&str>,
+        approval: Option<&str>,
+    ) -> Result<Value> {
         let old = self.active(id)?;
+        let tx = self.db.unchecked_transaction()?;
+        let mut increase = false;
         // Revocation must work even for damaged snapshots and failed retests.
         if !matches!(op, "disable" | "remove" | "unpin") {
             let pkg = self.snapshot(hash)?;
             ensure!(pkg.manifest.id == id, "wrong plugin");
             let events = self.events(id)?;
+            if matches!(op, "enable" | "rollback" | "update") {
+                // Disabling or removing a version must not erase its permission ceiling.
+                let previous = events
+                    .iter()
+                    .rev()
+                    .find(|e| matches!(e["op"].as_str(), Some("enable" | "rollback" | "update")));
+                if let Some(prev) = previous {
+                    let prior = prev["digest"].as_str().context("bad activation record")?;
+                    ensure!(
+                        old.is_empty() || old == prior,
+                        "active pointer differs from audit"
+                    );
+                    let permissions: Vec<String> = match prev["detail"].get("permissions") {
+                        Some(v) => serde_json::from_value(v.clone())?,
+                        None => self.snapshot(prior)?.manifest.permissions,
+                    };
+                    increase = pkg
+                        .manifest
+                        .permissions
+                        .iter()
+                        .any(|p| !permissions.contains(p));
+                } else {
+                    ensure!(old.is_empty(), "missing prior activation record");
+                }
+            }
             ensure!(
                 events
                     .iter()
@@ -223,7 +253,19 @@ impl Store {
                 "missing passing report"
             );
         }
-        let tx = self.db.unchecked_transaction()?;
+        if increase && approval != Some(hash) {
+            Self::append(
+                &tx,
+                id,
+                hash,
+                "denied",
+                json!({"op":op,"reason":"permission increase"}),
+            )?;
+            tx.commit()?;
+            anyhow::bail!(
+                "permission increase: review with plugin inspect and explicitly enable with --approve-digest HASH"
+            );
+        }
         ensure!(
             self.active(id)? == old && base.is_none_or(|b| b == old),
             "active version changed"
@@ -251,7 +293,11 @@ impl Store {
                 )?;
             }
             "enable" | "rollback" | "update" => {
-                ensure!(installed, "install first");
+                if op == "update" {
+                    tx.execute("UPDATE versions SET installed=1 WHERE hash=?", [hash])?;
+                } else {
+                    ensure!(installed, "install first");
+                }
                 tx.execute("INSERT INTO active(id,hash) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET hash=excluded.hash",params![id,hash])?;
             }
             "pin" | "unpin" => {
@@ -267,7 +313,11 @@ impl Store {
             }
             _ => anyhow::bail!("unknown operation"),
         }
-        let detail = json!({"before":old,"after":self.active(id)?,"op":op,"digest":hash});
+        let mut detail = json!({"before":old,"after":self.active(id)?,"op":op,"digest":hash});
+        if matches!(op, "enable" | "rollback" | "update") {
+            detail["permissions"] = json!(self.snapshot(hash)?.manifest.permissions);
+            detail["reviewed"] = json!(approval.is_some());
+        }
         Self::append(&tx, id, hash, op, detail.clone())?;
         tx.commit()?;
         Ok(detail)

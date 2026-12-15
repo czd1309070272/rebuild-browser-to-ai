@@ -16,7 +16,8 @@ aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
-aib plugin enable|disable|pin|unpin|remove <id@version> | rollback <id> --to VERSION
+aib plugin enable <id@version> [--approve-digest HASH]
+aib plugin disable|pin|unpin|remove <id@version> | rollback <id> --to VERSION
 aib plugin history|audit|report <id> | diff <id> <from> <to>";
 
 pub fn worker() -> Result<()> {
@@ -132,6 +133,11 @@ pub fn command(args: &[String]) -> Result<Value> {
             op,
             id,
             &db.resolve(&format!("{id}@{}", flag(args, "--to").context(HELP)?))?,
+        ),
+        "enable" if flag(args, "--approve-digest").is_some() => db.reviewed_enable(
+            id,
+            &db.resolve(key)?,
+            flag(args, "--approve-digest").unwrap(),
         ),
         "enable" | "disable" | "remove" | "pin" | "unpin" => db.change(op, id, &db.resolve(key)?),
         _ => anyhow::bail!(HELP),
