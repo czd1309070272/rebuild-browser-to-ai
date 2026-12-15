@@ -3,7 +3,6 @@ use eframe::egui;
 
 pub struct Speed {
     active: Option<u32>,
-    custom: u32,
     error: Option<String>,
 }
 
@@ -13,7 +12,6 @@ impl Speed {
         let active = result.as_ref().ok().copied();
         Self {
             active,
-            custom: active.filter(|&v| v != 0).unwrap_or(10),
             error: result
                 .err()
                 .map(|e| format!("无法读取限速，请重新选择档位。{e}")),
@@ -25,9 +23,6 @@ impl Speed {
             Ok(()) => {
                 self.active = Some(rate);
                 self.error = None;
-                if rate > 0 {
-                    self.custom = rate;
-                }
             }
             Err(e) => self.error = Some(format!("设置未保存。{e}")),
         }
@@ -62,21 +57,10 @@ impl Speed {
                     }
                 }
             });
-            ui.horizontal_wrapped(|ui| {
-                ui.label("自定义");
-                ui.add(
-                    egui::DragValue::new(&mut self.custom)
-                        .range(1..=100)
-                        .suffix(" 次/秒"),
-                );
-                if kit::btn(ui, "应用").clicked() {
-                    self.apply(self.custom);
-                }
-            });
             if let Some(error) = &self.error {
                 ui.colored_label(BAD, error);
             }
-            ui.colored_label(MUTED, "所有会话共用，批量选择按每项计数。读取和截图不限速，远程任务按执行电脑的设置运行。");
+            ui.colored_label(MUTED, "批量选择逐项计数，读取和截图不限速。远程任务按执行电脑的档位运行。");
         });
     }
 }
