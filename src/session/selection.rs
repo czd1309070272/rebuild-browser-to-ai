@@ -1,5 +1,19 @@
 use super::*;
 impl Session {
+    pub(crate) async fn plugin_origin(&self) -> Result<String> {
+        let raw = self.cdp().send("Page.getFrameTree", json!({}), self.s()).await?;
+        let tree: Value = serde_json::from_str(raw.get())?;
+        let frame = &tree["frameTree"]["frame"];
+        let url = frame["url"].as_str().unwrap_or_default();
+        let origin = frame["securityOrigin"].as_str().unwrap_or_default();
+        Ok(if (origin.starts_with("https://") || origin.starts_with("http://"))
+            && url.strip_prefix(origin).is_some_and(|rest| rest.starts_with('/')) {
+            origin.to_owned()
+        } else {
+            String::new()
+        })
+    }
+
     pub(crate) async fn selection(
         &self,
         id: u32,

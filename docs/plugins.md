@@ -2,6 +2,14 @@
 
 [设计与验收目标](plugin-architecture.md) · [M10 验收记录](plugin-acceptance.md) · [系统架构](architecture.md)
 
+## 站点归属
+
+一个 ID 对应一个精确的 HTTP(S) 源，例如 `https://example.com`。路径和查询参数不参与匹配。协议、子域名或非默认端口不同就会隔离。绑定时只填源，国际化域名用浏览器的 ASCII 表示，不支持通配符。
+
+- 启动器按站点切换库存。旧版和离线导入的插件在「未绑定」里等待归属，启用后仍须先绑定。也可用 `aib plugin bind ID --site https://example.com`。同一绑定可重复执行，换站须使用新 ID。升级、回滚、卸载再安装保留原绑定和审计链。
+- `aib --session demo plugin list`、`discover`、`run --match` 和指定 ID 执行均以当前标签页为准。无会话时本机列表为空。管理命令 `plugin list --all`、历史和审计保留本机管理视图，不能授予页面权限。绑定不替代策略或写入授权。
+- 新 RSI 任务用 `aib --session demo plugin observe ...` 自动记录站点，远程会话加 `--remote NAME`，工作记录留在控制端。离线开发可用 `observe ID --site https://example.com ...`。已有包先明确绑定。首次观察和绑定同一事务提交，跨站信号不会合并到原工作记录。
+
 ## 启动器中的插件
 
 每个插件 ID 只显示一张卡片。优先展示已启用版本，未启用时优先展示最近登记的已安装版本。安装只保存版本，启用才选定运行版本。锁定表示阻止切换，执行仍需满足设备策略和任务授权。
@@ -17,6 +25,8 @@ $bin = ".\target-dev\release\aib.exe"
 $report = & $bin plugin test plugins/batch-select --reason "initial" | ConvertFrom-Json
 if ($LASTEXITCODE) { throw "verification failed" }
 & $bin plugin install plugins/batch-select --digest $report.digest
+# 替换为实际目标站点，再在当前会话打开该站点
+& $bin plugin bind batch-select --site https://example.com
 & $bin plugin enable batch-select@0.1.1
 & $bin plugin discover --task 批量选择 --component cascader
 & $bin plugin history batch-select
@@ -67,7 +77,7 @@ aib plugin audit batch-select --task trial-01
 
 ## 远端执行
 
-两端先分别验证、安装、启用同一包。控制端读取名单，发送结构化行和本地启用版本摘要，远端仅调用已启用且摘要一致的插件。沿用 AIB 原连接，建议在受信网络或 SSH 隧道内使用。远端服务不接收插件源码或管理命令。
+两端先分别验证、安装、绑定同一站点并启用同一包。SSH 同步脚本会携带绑定，在远端已有不同归属时停止。两端和现有会话须使用支持站点目录查询的新版。控制端读取名单，发送结构化行和本地启用版本摘要，远端仅调用已启用且摘要一致的插件。沿用 AIB 原连接，建议在受信网络或 SSH 隧道内使用。远端服务不接收插件源码或管理命令。
 
 ```text
 aib --remote pc2 --session demo plugin run batch-select --target 18 --file members.txt --preview --task-id preview-02
@@ -85,7 +95,7 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 调用方 Agent 负责观察和编写代码，CLI 负责去重、预算、草稿和状态迁移。每条命令都可由新进程执行。下例使用不含业务数据的任务 ID，输出目录必须不存在。
 
 ```text
-aib plugin observe order-lines --task-id t01 --signal missing --component table --capability records.v1
+aib --session demo plugin observe order-lines --task-id t01 --signal missing --component table --capability records.v1
 aib plugin work order-lines
 aib plugin draft order-lines ./try1
 # Agent 在 try1 内实现 plan 并复查清单

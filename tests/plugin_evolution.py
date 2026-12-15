@@ -16,7 +16,7 @@ with tempfile.TemporaryDirectory() as tmp:
         return None if fail else json.loads(r.stdout)
 
     def observe(name,signal="missing",task="first",*args):
-        return cli("observe",name,"--signal",signal,"--task-id",task,
+        return cli("observe",name,"--site","https://fixture.test","--signal",signal,"--task-id",task,
                    "--capability","records.v1","--component","button",*args)["phase"]
 
     assert observe("new","repeat","a","--count","10")=="ignored"
@@ -36,7 +36,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert observe("fault","login")=="ignored"
     assert observe("fault","fault","b")=="watch"
     assert observe("fault","fault","c")=="draft"
-    assert cli("observe","unsupported","--signal","missing","--task-id","t","--capability",
+    assert cli("observe","unsupported","--site","https://fixture.test","--signal","missing","--task-id","t","--capability",
                "unknown.v1","--component","button")["phase"]=="unsupported_capability"
     assert observe("budget","missing","first","--max-tokens","5")=="draft"
     cli("draft","budget",home/"budget")
@@ -66,7 +66,10 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("release","fixed",fail=True)
     cli("release","fixed","--approve-digest","bad",fail=True)
     assert cli("release","fixed","--approve-digest",first)["phase"]=="released"
-    assert cli("discover","--task","fixed","--component","button")[0]["id"]=="fixed"
+    assert not cli("discover","--task","fixed","--component","button")
+    assert any(r["id"]=="fixed" and r["enabled"] and r["site"]=="https://fixture.test"
+               for r in cli("list","--all"))
+    cli("observe","fixed","--site","https://other.test","--signal","slow","--task-id","foreign",fail=True)
     assert observe("fixed","slow","next")=="draft"
     folder=home/"upgrade"
     cli("draft","fixed",folder)

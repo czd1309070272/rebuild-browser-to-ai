@@ -86,6 +86,8 @@ impl<'a> Gate<'a> {
             None
         };
         let page = session.selection(target, &json!("context"), &[]).await?;
+        let site = db.site(&manifest.id)?.context("plugin has no site")?;
+        ensure!(page["origin"] == site && session.plugin_origin().await? == site, "plugin target outside bound site");
         let gate = Self {
             session,
             db,
@@ -105,7 +107,8 @@ impl<'a> Gate<'a> {
     fn check(&self) -> Result<()> {
         let id = &self.manifest.id;
         ensure!(
-            self.db.available(self.hash)?
+            self.db.site(id)?.as_deref() == self.page["origin"].as_str()
+                && self.db.available(self.hash)?
                 && self.db.active(id)? == self.hash
                 && !self.db.cancelled(id, self.task)?,
             "plugin changed or task cancelled"

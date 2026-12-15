@@ -112,7 +112,14 @@ pub fn command(db: &mut Store, args: &[String]) -> Result<Value> {
         .filter(|s| package::valid_id(s))
         .context("invalid plugin id")?;
     match args[0].as_str() {
-        "observe" => db.transition(id, |old, active| observe(args, active, old)),
+        "observe" => {
+            let origin = super::site::normalize(flag(args, "--site").context("missing site")?)?;
+            db.transition_at(id, Some(&origin), |old, active| {
+                let mut state = observe(args, active, old)?;
+                state["site"] = json!(origin);
+                Ok(state)
+            })
+        }
         "work" => Ok(latest(&db.events(id)?)),
         "review" => db.transition(id, |s, _| {
             ensure!(

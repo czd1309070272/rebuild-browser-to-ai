@@ -13,6 +13,8 @@ type Reply = (Args, bool, String);
 #[derive(Default)]
 pub struct Panel {
     versions: Vec<Value>,
+    site: String,
+    bindings: BTreeMap<String, String>,
     path: String,
     verified: Option<String>,
     pending: Option<Receiver<Reply>>,
@@ -48,6 +50,7 @@ fn label(s: &str) -> &str {
         "candidate" => "登记候选版本",
         "test" => "验证",
         "install" => "安装",
+        "bind" => "绑定站点",
         "enable" => "启用",
         "disable" => "停用",
         "rollback" => "回滚",
@@ -272,6 +275,9 @@ impl Panel {
         std::thread::spawn(move || {
             let mut cmd = vec!["plugin"];
             cmd.extend(args.iter().map(String::as_str));
+            if args[0] == "list" {
+                cmd.push("--all");
+            }
             let (ok, out) = run::aib(&exe, &cmd, &[]);
             let _ = tx.send((args, ok, out));
             ctx.request_repaint();
@@ -291,8 +297,24 @@ impl Panel {
             "list" => {
                 self.versions = data.as_array().cloned().unwrap_or_default();
                 self.detail = None;
-                let first = *groups(&self.versions).values().next()?.first()?;
+                if !self.versions.iter().any(|v| field(v, "site") == self.site) {
+                    self.site = self
+                        .versions
+                        .first()
+                        .map(|v| field(v, "site").to_owned())
+                        .unwrap_or_default();
+                }
+                let first = *groups(&self.versions)
+                    .values()
+                    .find(|g| field(g[0], "site") == self.site)?
+                    .first()?;
                 return Some(vec!["inspect".into(), key(first)]);
+            }
+            "bind" => {
+                self.site = field(&data, "site").to_owned();
+                self.bindings.remove(&args[1]);
+                self.notice = Some((true, "已绑定到此站点，所有版本共用。".into()));
+                return Some(vec!["list".into()]);
             }
             "inspect" | "audit" | "report" | "diff" => self.detail = Some((args, data)),
             "test" => {
@@ -325,13 +347,40 @@ impl Panel {
         }
         let mut next = None;
         let all = groups(&self.versions);
-        let count = all.values().filter(|g| g[0]["enabled"] == true).count();
+        let mut sites = BTreeMap::<&str, usize>::new();
+        for versions in all.values() {
+            *sites.entry(field(versions[0], "site")).or_default() += 1;
+        }
         kit::page_title(
             ui,
             "插件",
-            &format!("本机共 {} 个插件    ·    {} 个已启用", all.len(), count),
+            "按站点管理本机插件。只有当前网页与绑定站点一致时，助手才能发现和使用插件。",
         );
         ui.add_enabled_ui(self.pending.is_none(), |ui| {
+            if !sites.is_empty() {
+                kit::caption(ui, "所属站点");
+                ui.horizontal_wrapped(|ui| {
+                    for (site, count) in sites {
+                        let title = if site.is_empty() { "未绑定" } else { site };
+                        let text = format!("{title}  ·  {count}");
+                        let response = if self.site == site {
+                            kit::btn_primary(ui, &text)
+                        } else {
+                            kit::btn(ui, &text)
+                        };
+                        if response.clicked() && self.site != site {
+                            self.site = site.into();
+                            self.detail = None;
+                            self.notice = None;
+                            next = all
+                                .values()
+                                .find(|g| field(g[0], "site") == site)
+                                .map(|g| vec!["inspect".into(), key(g[0])]);
+                        }
+                    }
+                });
+                ui.add_space(10.);
+            }
             ui.horizontal_wrapped(|ui| {
                 if ui
                     .add(
@@ -372,6 +421,9 @@ impl Panel {
             }
             for (id, versions) in all {
                 let v = versions[0];
+                if field(v, "site") != self.site {
+                    continue;
+                }
                 let active = v["enabled"] == true;
                 let pinned = v["pinned"] == true;
                 let current = key(v);
@@ -384,7 +436,9 @@ impl Panel {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(kit::bold(id, 19.));
                             ui.colored_label(MUTED, format!("v{}", field(v, "version")));
-                            if active {
+                            if self.site.is_empty() {
+                                kit::pill(ui, "未绑定 · 不可用", WARN);
+                            } else if active {
                                 kit::pill(ui, "已启用", GOOD);
                             } else if v["installed"] == true {
                                 kit::pill(ui, "未启用", MUTED);
@@ -420,6 +474,30 @@ impl Panel {
                                 },
                             );
                         });
+                        if self.site.is_empty() {
+                            ui.add_space(8.);
+                            ui.colored_label(
+                                MUTED,
+                                "绑定后升级与回滚都沿用此站点。其他站点请使用独立插件 ID。",
+                            );
+                            ui.horizontal_wrapped(|ui| {
+                                let input = self.bindings.entry(id.to_string()).or_default();
+                                ui.add(
+                                    egui::TextEdit::singleline(input)
+                                        .desired_width(300.)
+                                        .hint_text("https://example.com"),
+                                );
+                                if kit::btn(ui, "绑定站点").clicked() && !input.trim().is_empty()
+                                {
+                                    next = Some(vec![
+                                        "bind".into(),
+                                        id.into(),
+                                        "--site".into(),
+                                        input.trim().into(),
+                                    ]);
+                                }
+                            });
+                        }
                         ui.separator();
                         ui.horizontal_wrapped(|ui| {
                             for action in ["inspect", "report", "audit"] {
@@ -466,6 +544,20 @@ mod tests {
         assert_eq!(g["a"].len(), 2);
         assert_eq!(key(g["a"][0]), "a@1");
         assert_eq!(key(g["b"][0]), "b@1");
+    }
+    #[test]
+    fn site_filter_keeps_inspection_in_scope() {
+        let mut panel = Panel {
+            site: "https://b.test".into(),
+            ..Default::default()
+        };
+        let rows = serde_json::json!([
+            {"id":"a","version":"1","site":"https://a.test"},
+            {"id":"b","version":"2","site":"https://b.test"}]);
+        let action = panel
+            .receive((vec!["list".into()], true, rows.to_string()))
+            .unwrap();
+        assert_eq!(action[1], "b@2");
     }
     #[test]
     fn failed_verification_revokes_install() {

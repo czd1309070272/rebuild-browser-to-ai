@@ -525,7 +525,7 @@ async fn handle(sock: TcpStream, token: &str) {
         "evidence_runs" | "evidence_steps" | "evidence_shot" => evidence_op(&op, &req),
         "memory_list" => memory_list_op(),
         "plugin_task" => crate::plugin::task(&req).map(|result| json!({"ok":true,"result":result})),
-        "plugin" | "ping" | "stop" | "call" => {
+        "plugin" | "plugin_catalog" | "ping" | "stop" | "call" => {
             if let Some(o) = req.as_object_mut() {
                 o.remove("token");
                 o.remove("session");

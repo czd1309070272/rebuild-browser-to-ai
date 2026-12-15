@@ -81,7 +81,8 @@ try:
         assert code == 0, out
         digest = json.loads(out)["digest"]
         assert aib("plugin", "install", "plugins/batch-select", "--digest", digest, env=home_env)[0] == 0
-        version = json.loads(aib("plugin", "list", env=home_env)[1])[0]["version"]
+        assert aib("plugin","bind","batch-select","--site",base,env=home_env)[0] == 0
+        version = json.loads(aib("plugin", "list", "--all", env=home_env)[1])[0]["version"]
         assert aib("plugin", "enable", "batch-select@" + version, env=home_env)[0] == 0
     code, out = aib("--remote", "pc2", "open", f"{base}/plugin-select.html", "--session", "rt")
     names = os.path.join(cli_home, "rows.txt")
@@ -152,6 +153,18 @@ try:
     assert 0 < sum(e["op"] == "batch" for e in events) < len(rows)
     cancel_at = next(i for i, e in enumerate(events) if e["op"] == "cancel")
     assert [e["op"] for e in events[cancel_at + 1:] if e["op"].startswith("run.")] == ["run.review"]
+
+    other = base.replace("127.0.0.1","localhost")
+    assert other != base
+    assert aib("--remote","pc2","--session","rt","open",other+"/plugin-select.html")[0] == 0
+    with open(os.path.join(srv_home,"plugins","policy.json"),"w") as f:
+        json.dump([dict(plugin="batch-select",session="rt",origin=other,maxRows=200,
+                        permissions=["selection.read","selection.append"])],f)
+    forged = dict(token=TOKEN,session="rt",op="plugin",id="batch-select",digest=digest,
+                  target=1,task="cross-site",apply=False,rows=["Member1"],origin=base)
+    denied = json.loads(raw(port,forged))
+    assert not denied["ok"] and "unavailable on this site" in denied["text"],denied
+
     aib("--remote", "pc2", "stop", "--session", "rt")
 
     with socket.socket() as stub:
@@ -160,10 +173,15 @@ try:
         stub.settimeout(10)
 
         def mismatch():
-            for key in ("hello", "task", "digest"):
+            for key in ("hello", "catalog", "task", "catalog", "digest"):
                 conn, _ = stub.accept()
                 with conn:
                     msg = json.loads(conn.makefile("rb").readline())
+                    if key == "catalog":
+                        assert msg["op"] == "plugin_catalog"
+                        result = dict(origin=base,items=[dict(id="batch-select",digest=digest,site=base)])
+                        conn.sendall((json.dumps(dict(ok=True,result=result))+"\n").encode())
+                        continue
                     receipt = dict(task=msg.get("task"), digest=msg.get("digest"))
                     receipt[key] = "wrong"
                     conn.sendall((json.dumps(dict(ok=True, text="stub", result=receipt))+"\n").encode())

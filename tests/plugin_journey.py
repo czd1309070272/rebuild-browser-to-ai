@@ -19,7 +19,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def plugin(*args):
         return json.loads(invoke("plugin",*args))
     def observe(signal,task):
-        return plugin("observe","nav-label","--signal",signal,"--task-id",task,
+        return plugin("observe","nav-label","--session","journey","--signal",signal,"--task-id",task,
                       "--component","button","--capability","records.v1")["phase"]
     def candidate(index,task,body):
         folder=root/str(index)

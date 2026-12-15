@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
             run("plugin", "install", folder, "--digest", digest, home=home)
             version = json.loads(Path(folder, "plugin.json").read_text(encoding="utf8"))["version"]
             run("plugin", "enable", name+"@"+version, home=home)
+            run("plugin", "bind", name, "--site", base, home=home)
+            run("plugin", "bind", name, "--site", base+"1", home=home, fail=True)
     assert len(json.loads(run("plugin", "capabilities"))["operations"]) >= 2
     invalid = root/"invalid"
     invalid.mkdir()
@@ -88,6 +90,20 @@ with tempfile.TemporaryDirectory() as tmp:
                     wrong[wrong.index("--target")+1] = btn.group(1)
                     run(*wrong,"--apply","--task-id","wrong-target",fail=True)
             assert "Count=1 retained=true submits=0" in run(*prefix,"--session","sdk","read")
+            def scoped(*args):
+                return json.loads(run(*prefix, "--session","sdk","plugin",*args))
+            assert {m["id"] for m in scoped("discover")} == {"filter-lines","batch-select"}
+            assert len(scoped("list")) == 2
+            # A new origin serving the same DOM, even if policy permits it.
+            other = base.replace("127.0.0.1","localhost")
+            assert other != base
+            run(*prefix,"--session","sdk","open",other+"/plugin-select.html")
+            allow(origin=other)
+            assert scoped("discover") == [] and scoped("list") == []
+            run(*cmd, fail=True)
+            run(*cmd, "--apply","--task-id","wrong-target",fail=True)
+            run(*prefix,"--session","sdk","open",base+"/plugin-select.html")
+            assert len(scoped("discover")) == 2
             run(*prefix,"--session","sdk","stop")
     finally:
         service.terminate()

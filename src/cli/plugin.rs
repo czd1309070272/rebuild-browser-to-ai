@@ -17,7 +17,17 @@ pub async fn run(args: &[String]) -> Result<()> {
         println!("{result}");
         return Ok(());
     }
-    if args.first().map(String::as_str) != Some("run") {
+    let op = args.first().map(String::as_str).unwrap_or_default();
+    let live_observe = op == "observe" && flag(args, "--site").is_none();
+    if op == "observe" && !live_observe {
+        anyhow::ensure!(
+            flag(args, "--session").is_none(),
+            "choose a session or an offline site"
+        );
+    }
+    if (!matches!(op, "run" | "discover" | "list") && !live_observe)
+        || (op == "list" && args.iter().any(|v| v == "--all"))
+    {
         if args.is_empty() || matches!(args[0].as_str(), "help" | "--help") {
             println!("{}", crate::plugin::HELP);
         } else {
@@ -26,18 +36,54 @@ pub async fn run(args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
-    let matched;
-    let id = if args.get(1).is_some_and(|s| s == "--match") {
-        matched = crate::plugin::resolve_match(args)?;
-        &matched
-    } else {
-        args.get(1).context("missing plugin id")?
-    };
     let name = flag(args, "--session")
         .map(str::to_owned)
         .or_else(|| std::env::var("AIB_SESSION").ok())
         .unwrap_or_else(|| "default".into());
     anyhow::ensure!(valid_name(&name), "invalid session");
+    let remote = remote::resolve(flag(args, "--remote"))?;
+    if remote.is_none() && read_state(&name).is_none() && matches!(op, "list" | "discover") {
+        println!("[]");
+        return Ok(());
+    }
+    let query = json!({"op":"plugin_catalog"});
+    let response = if let Some(r) = &remote {
+        remote::call(r, &name, query, REPLY_WAIT).await?
+    } else {
+        request(&name, query, false, REPLY_WAIT).await?
+    };
+    anyhow::ensure!(response["ok"] == true, "{}", response["text"]);
+    let catalog = &response["result"];
+    if live_observe {
+        let origin = catalog["origin"].as_str().context("missing site")?;
+        let mut local = args.to_vec();
+        local.extend(["--site".to_string(), origin.to_string()]);
+        println!("{}", crate::plugin::command(&local)?);
+        return Ok(());
+    }
+    let auto = op == "run" && args.get(1).is_some_and(|s| s == "--match");
+    let found = crate::plugin::site::visible(catalog, args, auto || op == "discover")?;
+    if op != "run" {
+        println!("{}", Value::Array(found));
+        return Ok(());
+    }
+    let id = if auto {
+        for key in ["--task", "--component"] {
+            anyhow::ensure!(flag(args, key).is_some_and(|v| !v.is_empty()), "need {key}");
+        }
+        anyhow::ensure!(!found.is_empty(), "no matching plugin");
+        anyhow::ensure!(found.len() == 1, "ambiguous plugins");
+        found[0]["id"].as_str().context("missing plugin ID")?
+    } else {
+        args.get(1).context("missing plugin id")?.as_str()
+    };
+    let hash = catalog["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == id && found.iter().any(|m| m["id"] == id))
+        .and_then(|v| v["digest"].as_str())
+        .context("plugin unavailable on this site")?;
     let target: u32 = flag(args, "--target")
         .context("expected --target ID")?
         .parse()?;
@@ -62,12 +108,11 @@ pub async fn run(args: &[String]) -> Result<()> {
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{}-{}", crate::audit::now_ms(), std::process::id()));
     anyhow::ensure!(valid_name(&task), "invalid task");
-    let hash = crate::plugin::enabled_digest(id)?;
     let req = json!({"op":"plugin","id":id,"task":task,"target":target,"rows":rows,"apply":apply,"digest":hash});
     eprintln!("task {task}");
-    let v = if let Some(r) = remote::resolve(flag(args, "--remote"))? {
-        let response = remote::call(&r, &name, req, REPLY_WAIT).await;
-        crate::plugin::receipt(id, &hash, &task, &r.name, response.as_ref().ok())?;
+    let v = if let Some(r) = &remote {
+        let response = remote::call(r, &name, req, REPLY_WAIT).await;
+        crate::plugin::receipt(id, hash, &task, &r.name, response.as_ref().ok())?;
         response?
     } else {
         request(&name, req, false, REPLY_WAIT).await?

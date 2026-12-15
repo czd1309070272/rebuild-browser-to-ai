@@ -8,6 +8,7 @@ mod policy;
 mod release;
 pub mod run;
 mod sdk;
+pub mod site;
 mod store;
 mod verifier;
 use anyhow::{Context, Result, ensure};
@@ -19,7 +20,7 @@ use store::Store;
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
-aib plugin observe ID --task-id TASK --signal SIGNAL [--component KIND --capability CAP --count N]
+aib plugin observe ID [--session NAME | --site ORIGIN] --task-id TASK --signal SIGNAL [--component KIND --capability CAP --count N]
 aib plugin work|recover ID | review ID --ack TASK
 aib plugin draft ID NEW_DIR | submit ID DIR --task-id TASK --tokens N
 aib plugin release ID [--approve-digest HASH] | regression ID --digest HASH
@@ -27,7 +28,8 @@ aib plugin run --match --task TEXT --component KIND --target N --file PATH
 aib plugin capabilities
 aib plugin grant <id> --preview-id ID --task-id ID
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
-aib plugin list | discover [--task TEXT] [--component KIND] | inspect <id@version>
+aib plugin bind ID --site https://host[:port]
+aib plugin list [--all] | discover [--session NAME] [--remote NAME] [--task TEXT] [--component KIND] | inspect <id@version>
 aib plugin enable <id@version> [--approve-digest HASH]
 aib plugin disable|pin|unpin|remove <id@version> | rollback <id> --to VERSION
 aib plugin history|audit|report <id> | diff <id> <from> <to>";
@@ -99,28 +101,8 @@ pub fn command(args: &[String]) -> Result<Value> {
                 .context("missing --reason")?;
             db.promote(&pkg, base, reason)
         }
-        "list" => db.list(),
-        "discover" => {
-            let mut out = vec![];
-            for row in db.list()?.as_array().unwrap() {
-                if row["enabled"] != true || !db.available(row["digest"].as_str().unwrap())? {
-                    continue;
-                }
-                let m = db.snapshot(row["digest"].as_str().unwrap())?.manifest;
-                if flag(args, "--component")
-                    .is_some_and(|kind| !m.activation.components.iter().any(|s| s == kind))
-                {
-                    continue;
-                }
-                if flag(args, "--task")
-                    .is_some_and(|task| !m.activation.tasks.iter().any(|s| task.contains(s)))
-                {
-                    continue;
-                }
-                out.push(m);
-            }
-            Ok(json!(out))
-        }
+        "list" if args.iter().any(|a| a == "--all") => db.list(),
+        "bind" => db.bind(key, flag(args, "--site").context("need --site ORIGIN")?),
         "history" | "audit" | "report" => {
             let hash = if key.contains('@') {
                 Some(db.resolve(key)?)
@@ -165,34 +147,6 @@ pub fn command(args: &[String]) -> Result<Value> {
         "enable" | "disable" | "remove" | "pin" | "unpin" => db.change(op, id, &db.resolve(key)?),
         _ => anyhow::bail!(HELP),
     }
-}
-
-pub fn resolve_match(args: &[String]) -> Result<String> {
-    let task = flag(args, "--task")
-        .filter(|s| !s.is_empty())
-        .context("need --task")?;
-    let kind = flag(args, "--component")
-        .filter(|s| !s.is_empty())
-        .context("need --component")?;
-    let found = command(&[
-        "discover".into(),
-        "--task".into(),
-        task.into(),
-        "--component".into(),
-        kind.into(),
-    ])?;
-    let matches = found.as_array().unwrap();
-    ensure!(!matches.is_empty(), "no matching plugin");
-    ensure!(matches.len() == 1, "ambiguous plugins");
-    Ok(matches[0]["id"].as_str().unwrap().into())
-}
-
-pub fn enabled_digest(id: &str) -> Result<String> {
-    ensure!(package::valid_id(id), "invalid plugin ID");
-    let db = Store::open()?;
-    let hash = db.resolve(id)?;
-    db.snapshot(&hash)?;
-    Ok(hash)
 }
 
 pub fn receipt(

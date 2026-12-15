@@ -32,7 +32,7 @@ function Select-Control($pattern){
 }
 function Show-Time($stage){Write-Output "$stage $($timer.ElapsedMilliseconds) ms cumulative"}
 if(!((Invoke-Aib status) -match ('^'+[regex]::Escape($c.session)+': running \(pid \d+, at '+[regex]::Escape($url)+'(?=,|\))'))){throw 'expected open UAT draft'}
-$pkg=@(Invoke-Aib plugin list | ConvertFrom-Json | ForEach-Object {$_} | Where-Object {$_.id -eq 'batch-select' -and $_.enabled})
+$pkg=@(Invoke-View plugin list | ConvertFrom-Json | ForEach-Object {$_} | Where-Object {$_.id -eq 'batch-select' -and $_.enabled})
 if($pkg.Count -ne 1 -or $pkg[0].digest -ne $c.digest){throw 'unexpected plugin'}
 if([datetime]$c.sendAt -le (Get-Date)){throw 'choose a future test time'}
 $timer=[Diagnostics.Stopwatch]::StartNew()

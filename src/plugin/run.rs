@@ -20,6 +20,8 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         "invalid input"
     );
     let db = Store::open()?;
+    let origin = session.plugin_origin().await?;
+    ensure!(!origin.is_empty() && db.site(id)?.as_deref() == Some(&origin), "plugin unavailable on this site");
     let hash = db.active(id)?;
     ensure!(
         !hash.is_empty() && req["digest"] == hash,
@@ -52,7 +54,7 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         id,
         &hash,
         "run.start",
-        json!({"task":task,"count":input.len(),"apply":apply}),
+        json!({"task":task,"count":input.len(),"apply":apply,"site":origin}),
     )?;
     let started = std::time::Instant::now();
     let result:Result<Value>=async{

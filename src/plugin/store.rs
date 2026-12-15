@@ -18,6 +18,7 @@ impl Store {
         let db = Connection::open(root.join("registry.sqlite"))?;
         db.busy_timeout(std::time::Duration::from_secs(5))?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS versions(id TEXT,version TEXT,hash TEXT UNIQUE,parent TEXT,installed INTEGER DEFAULT 0,PRIMARY KEY(id,version));
+        CREATE TABLE IF NOT EXISTS plugin_sites(id TEXT PRIMARY KEY, origin TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS active(id TEXT PRIMARY KEY, hash TEXT,pinned INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS quarantine(hash TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT,task TEXT,cancelled INTEGER DEFAULT 0,PRIMARY KEY(id,task));
@@ -31,10 +32,26 @@ impl Store {
         id: &str,
         f: impl FnOnce(Value, &str) -> Result<Value>,
     ) -> Result<Value> {
+        self.transition_at(id, None, f)
+    }
+
+    pub fn transition_at(
+        &self,
+        id: &str,
+        origin: Option<&str>,
+        f: impl FnOnce(Value, &str) -> Result<Value>,
+    ) -> Result<Value> {
         let tx = rusqlite::Transaction::new_unchecked(
             &self.db,
             rusqlite::TransactionBehavior::Immediate,
         )?;
+        if let Some(origin) = origin {
+            if self.site(id)?.is_none() {
+                let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM versions WHERE id=?)", [id], |r| r.get(0))?;
+                ensure!(!exists, "bind existing plugin before starting site work");
+            }
+            self.bind_in(&tx, id, origin)?;
+        }
         let old = super::evolution::latest(&self.events(id)?);
         let active = self.active(id)?;
         let state = f(old.clone(), &active)?;
@@ -216,9 +233,32 @@ impl Store {
         self.switch("update", &m.id, &hash, Some(base), None, None)
     }
 
+    pub fn site(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.db.query_row("SELECT origin FROM plugin_sites WHERE id=?", [id], |r| r.get(0)).optional()?)
+    }
+
+    pub fn bind(&self, id: &str, site: &str) -> Result<Value> {
+        ensure!(super::package::valid_id(id), "invalid plugin ID");
+        let origin = super::site::normalize(site)?;
+        let tx = rusqlite::Transaction::new_unchecked(&self.db, rusqlite::TransactionBehavior::Immediate)?;
+        self.bind_in(&tx, id, &origin)?;
+        tx.commit()?;
+        Ok(json!({"id":id,"site":origin}))
+    }
+
+    fn bind_in(&self, tx: &Connection, id: &str, origin: &str) -> Result<()> {
+        if let Some(old) = self.site(id)? {
+            ensure!(old == origin, "plugin already belongs to another site; use a different ID");
+        } else {
+            tx.execute("INSERT INTO plugin_sites VALUES(?,?)", params![id, origin])?;
+            Self::append(tx, id, &self.active(id)?, "bind", json!({"site":origin}))?;
+        }
+        Ok(())
+    }
+
     pub fn list(&self) -> Result<Value> {
-        let mut s=self.db.prepare("SELECT v.id,v.version,v.hash,v.parent,v.installed,a.pinned FROM versions v LEFT JOIN active a ON a.hash=v.hash ORDER BY v.rowid")?;
-        let rows=s.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?,"digest":r.get::<_,String>(2)?,"parent":r.get::<_,String>(3)?,"installed":r.get::<_,bool>(4)?,"enabled":r.get::<_,Option<bool>>(5)?.is_some(),"pinned":r.get::<_,Option<bool>>(5)?})))?;
+        let mut s=self.db.prepare("SELECT v.id,v.version,v.hash,v.parent,v.installed,a.pinned,s.origin FROM versions v LEFT JOIN plugin_sites s ON s.id=v.id LEFT JOIN active a ON a.hash=v.hash ORDER BY v.rowid")?;
+        let rows=s.query_map([],|r|Ok(json!({"id":r.get::<_,String>(0)?,"version":r.get::<_,String>(1)?,"digest":r.get::<_,String>(2)?,"parent":r.get::<_,String>(3)?,"installed":r.get::<_,bool>(4)?,"enabled":r.get::<_,Option<bool>>(5)?.is_some(),"pinned":r.get::<_,Option<bool>>(5)?,"site":r.get::<_,Option<String>>(6)?})))?;
         Ok(Value::Array(rows.collect::<rusqlite::Result<_>>()?))
     }
 

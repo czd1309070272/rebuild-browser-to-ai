@@ -421,7 +421,7 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
         return false;
     }
     match req["op"].as_str().unwrap_or("") {
-        "plugin" => {
+        "plugin" | "plugin_catalog" => {
             let response = match runner.selection_plugin(name, &req).await {
                 Ok(result) => json!({"ok":true,"result":result}),
                 Err(e) => json!({"ok":false,"text":format!("{e:#}")}),

@@ -16,8 +16,11 @@ $report = & $Aib plugin test $Folder | ConvertFrom-Json
 if ($LASTEXITCODE -or !$report.pass) { throw 'Local verification failed' }
 $hash = $report.digest
 if ($hash -cnotmatch '^[a-f0-9]{64}$') { throw 'Invalid digest' }
-$known = & $Aib plugin list | ConvertFrom-Json
+$known = & $Aib plugin list --all | ConvertFrom-Json
 if ($LASTEXITCODE -or !($known | Where-Object { $_.digest -eq $hash -and $_.installed })) { throw 'Install the verified version locally first' }
+$site = ($known | Where-Object { $_.digest -eq $hash }).site
+if (!$site) { throw 'Bind the local plugin to a site first' }
+$encodedSite = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($site))
 $sshOptions = @('-F', $SshConfig, '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes')
 $stage = ".aib/plugin-inbox/$([guid]::NewGuid().ToString('N'))"
 $mkdir = "`$ProgressPreference='SilentlyContinue'; [void](New-Item -ItemType Directory -Path '$stage' -ErrorAction Stop)"
@@ -36,6 +39,9 @@ $folder = '__STAGE__'
 try {
     $r = & $bin plugin test $folder | ConvertFrom-Json
     if ($LASTEXITCODE -or $r.digest -ne '__DIGEST__') { throw 'Remote verification failed' }
+    $site = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('__SITE__'))
+    & $bin plugin bind '__ID__' --site $site
+    if ($LASTEXITCODE) { throw 'Remote site binding failed' }
     & $bin plugin install $folder --digest $r.digest
     if ($LASTEXITCODE) { throw 'Remote install failed' }
     if ('__ENABLE__' -eq 'True') {
@@ -47,7 +53,7 @@ try {
     [IO.Directory]::Delete((Resolve-Path -LiteralPath $folder).Path, $false)
 }
 '@
-$remote = $remote.Replace('__STAGE__',$stage).Replace('__DIGEST__',$hash).Replace('__KEY__',"$id@$version").Replace('__ENABLE__',$Enable.ToString())
+$remote = $remote.Replace('__ID__',$id).Replace('__SITE__',$encodedSite).Replace('__STAGE__',$stage).Replace('__DIGEST__',$hash).Replace('__KEY__',"$id@$version").Replace('__ENABLE__',$Enable.ToString())
 $code = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($remote))
 & ssh @sshOptions $Peer "powershell -NoProfile -NonInteractive -EncodedCommand $code"
 if ($LASTEXITCODE) { throw 'Remote deployment failed. Check installed and active versions before retrying.' }

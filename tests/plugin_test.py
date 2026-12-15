@@ -42,8 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cli("install", "sample", "--digest", first)
     assert cli("discover") == []
     cli("enable", "sample@0.1.0")
-    assert cli("discover", "--component", "cascader")[0]["id"] == "sample"
-    assert not cli("discover", "--component", "canvas")
+    assert not cli("discover")
     def page(*args):
         return subprocess.check_output([exe, "--session", "batch", *args], env=env, encoding="utf8")
 
@@ -52,6 +51,10 @@ with tempfile.TemporaryDirectory() as tmp:
                      "\nMember1\nDuplicate\nBlocked\nUnknown", encoding="utf8")
     try:
         text = page("open", base + "/plugin-select.html")
+        assert not cli("discover","--session","batch")
+        cli("bind","sample","--site",base)
+        assert cli("discover","--session","batch","--component","cascader")[0]["id"] == "sample"
+        assert not cli("discover","--session","batch","--component","canvas")
         target = re.search(r"\[(\d+) select", text).group(1)
         cmd = ["run", "sample", "--target", target, "--session", "batch", "--file", str(names)]
         policy = root / "home" / "plugins" / "policy.json"

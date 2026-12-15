@@ -145,10 +145,10 @@ aib visual-diff home [--save]        需要 AIB_VISION=1
 - 想从头来：`aib stop`，再 `aib open <url>`。
 
 ## Selection plugins
-Use `aib plugin discover --task TEXT` for matching enabled local planners. See `aib plugin help` for lifecycle commands. Only test and install trusted code. Discovery does not authorize browser changes.
+Use `aib --session NAME plugin discover --task TEXT` on the open tab. Discovery, matching and direct execution require the same exact HTTP(S) origin on the plugin ID, top page and target. Use the same --session and --remote for every step. No session means no discovery. Never use the administrative inventory as a fallback. Ask the operator to bind legacy plugins on both machines. See `aib plugin help` for lifecycle commands. Only test and install trusted code. Discovery does not authorize browser changes.
 Reuse with `plugin run --match --task TEXT --component KIND --target N --file PATH`. Stop on ambiguity. Only use submit --auto under an operator-managed release policy. Report confirmed correctness regressions with plugin regression ID --digest HASH. Verify page state separately.
 
-When a reusable capability is missing, report `plugin observe ID --task-id T --signal missing --component KIND --capability CAP`. Query work, draft to a new folder, edit only the draft, then submit with --task-id and --tokens. Retry only in repair. Report suspected interception with --signal suspected-block and stop for human review. Do not self-approve.
+When a reusable capability is missing, report `aib --session NAME plugin observe ID --task-id T --signal missing --component KIND --capability CAP`. Query work, draft to a new folder, edit only the draft, then submit with --task-id and --tokens. Retry only in repair. Report suspected interception with --signal suspected-block and stop for human review. Do not self-approve.
 
 Check `aib plugin capabilities` before planning. records.v1 reads visible lines of one authorized target with records.read, preview only. Never use --apply for read-only capabilities.
 
