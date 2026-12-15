@@ -4,6 +4,10 @@
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
+## 批量选择的执行边界
+
+`plugin/run.rs` 负责动态批次、回读与审计，`plugin/sdk.rs` 在执行机复查授权并限制批量大小。`session/selection.js` 在当前控件上核对状态并返回已尝试的数量，`session/selection.rs` 等待浏览器返回。插件只提供匹配计划，执行成功以宿主回读的完整名单为准。
+
 ## 一次页面操作经过哪里
 
 ```text

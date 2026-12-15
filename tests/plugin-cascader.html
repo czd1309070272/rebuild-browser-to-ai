@@ -6,23 +6,33 @@
   <input class="el-cascader__search-input" placeholder="team">
 </div>
 <ul class="el-cascader__suggestion-panel"></ul>
+<output></output>
 <script>
 const search = document.querySelector('input');
 const panel = document.querySelector('ul');
 const mode = location.search.slice(1);
-const names = mode === 'slow' ? Array.from({length:20}, (_,i)=>String(i)) : ['One', 'Two', 'Three'];
+const size = mode === 'slow' ? 20 : mode === 'bulk' ? 263 : 0;
+const names = size ? Array.from({length:size}, (_,i)=>String(i)) : ['One', 'Two', 'Three'];
 for (const name of names) {
   const item = document.createElement('li');
   item.className = 'el-cascader__suggestion-item';
   item.textContent = 'Team / ' + name;
   item.onclick = () => {
+    if (mode === 'drift' && name === 'Three') document.querySelector('output').textContent = 'UnexpectedClick';
+    if (mode === 'slow') return setTimeout(render, 60);
+    if (mode === 'late' && name === 'Two') return setTimeout(render, 90);
+    if (mode === 'bulk') return queueMicrotask(render);
+    render();
+  };
+  function render() {
     item.classList.add('is-checked');
     const tag = document.createElement('span');
     tag.className = 'el-tag';
     tag.textContent = item.textContent;
     document.querySelector('.el-cascader__tags').append(tag);
     const tags = document.querySelector('.el-cascader__tags');
-    if (tags.children.length === 3 && mode !== 'slow') {
+    if (mode === 'drift' && name === 'Two') panel.lastChild.textContent = 'Team / Changed';
+    if (tags.children.length === 3 && !size) {
       tag.textContent = '+ 1';
       if (mode === 'duplicate') panel.append(item.cloneNode(true));
       if (mode === 'ambiguous') {

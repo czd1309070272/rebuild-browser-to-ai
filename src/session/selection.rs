@@ -10,13 +10,17 @@ impl Session {
         if expected.is_object() && expected["backend"] != bid {
             anyhow::bail!("target changed");
         }
-        let mut v = self
-            .call_on(
+        let mut result = self
+            .call_result(
                 bid,
                 include_str!("selection.js"),
                 json!([{"value":expected},{"value":indices}]),
+                true,
+                true,
             )
             .await?;
+        let mut v = result["value"].take();
+        anyhow::ensure!(v.is_object(), "missing selection result");
         if let Some(err) = v["error"].as_str() {
             anyhow::bail!("{err}")
         }

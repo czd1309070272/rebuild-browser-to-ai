@@ -1,5 +1,5 @@
 // Runs only as host code on a resolved element. Never accepts JS from a package.
-function (expected, additions) {
+function selection(expected, additions) {
   const reject = error => ({error});
   if (!this.isConnected || this.matches(':disabled')) return reject('stale or disabled control');
   const page = {origin:location.origin,url:location.href,epoch:performance.timeOrigin};
@@ -31,7 +31,7 @@ function (expected, additions) {
     if (collapse) selected.pop();
     if (selected.some(s => !s || /^\+\s*\d/.test(s))) return reject('incomplete tags');
     if (new Set(selected).size !== selected.length) return reject('duplicate selected paths');
-    const reading = expected === 'verify';
+    const reading = expected === 'verify' || expected === 'step';
     const search = root.querySelector('input.el-cascader__search-input');
     // Element Plus resets the filter to a space after each pick, retaining the visible list.
     const focused = search && search === document.activeElement;
@@ -59,6 +59,7 @@ function (expected, additions) {
         return reading ? {retry:true} : reject('incomplete tags: visible list does not cover all selected paths');
       selected = checked;
     }
+    if (expected === 'step') return {selected, options, nodes, ...page, ready:!!focused};
     if (reading) return {selected, options, kind:'cascader', ...page, ready:!!focused};
   }
   const snap = {options,selected,kind:native?'multi-select':'cascader',...page};
@@ -74,10 +75,32 @@ function (expected, additions) {
     for (const i of additions) nodes[i].selected = true;
     this.dispatchEvent(new Event('input', {bubbles:true}));
     this.dispatchEvent(new Event('change', {bubbles:true}));
-  } else {
-    if (additions.length !== 1 || nodes[additions[0]].classList.contains('is-checked'))
-      return reject('unexpected cascader state');
-    nodes[additions[0]].click();
+    return {attempted:additions.length};
   }
-  return {ok:true};
+  // Keep writes bounded. A delayed render ends the batch; only Rust can resume
+  // after a fresh gate check and an exact readback of the attempted prefix.
+  return (async () => {
+    const wanted = new Set(selected);
+    const start = performance.now();
+    for (let j = 0; j < additions.length; j++) {
+      const i = additions[j];
+      if (nodes[i].matches('.is-checked,[aria-selected=true],[aria-checked=true]'))
+        return reject('unexpected cascader state');
+      wanted.add(options[i].path);
+      nodes[i].click();
+      if (j + 1 === additions.length) break;
+      await Promise.resolve();
+      const next = selection.call(this, 'step', []);
+      if (next.error) return next;
+      if (!next.ready || next.selected.length !== wanted.size ||
+          !next.selected.every(path => wanted.has(path)) || performance.now() - start >= 60)
+        return {attempted:j + 1};
+      if (next.url !== page.url || next.epoch !== page.epoch ||
+          next.options.length !== options.length ||
+          next.options.some((o,k) => o.path !== options[k].path || o.disabled !== options[k].disabled))
+        return reject('candidates changed during batch');
+      nodes = next.nodes;
+    }
+    return {attempted:additions.length};
+  })();
 }

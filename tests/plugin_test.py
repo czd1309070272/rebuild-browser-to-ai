@@ -97,16 +97,31 @@ with tempfile.TemporaryDirectory() as tmp:
         grant(cli(*cmd, "--preview"), "T3")
         result = cli(*cmd, "--apply", "--task-id", "T3")
         assert result["added"] == 3, result
-        for mode in ["transient", "lost", "duplicate", "ambiguous", "tags"]:
+        for mode in ["transient", "lost", "duplicate", "ambiguous", "tags", "late", "drift"]:
+            success = mode in ("transient", "late")
             text = page("open", base + "/plugin-cascader.html?" + mode)
             cmd[3] = re.search(r"\[(\d+) input", text).group(1)
             page("type", cmd[3], "Team")
             grant(cli(*cmd, "--preview"), mode)
-            cli(*cmd, "--apply", "--task-id", mode, fail=mode != "transient")
+            cli(*cmd, "--apply", "--task-id", mode, fail=not success)
             last = cli("status", "sample", "--task-id", mode)
-            assert last["op"] == ("run.end" if mode == "transient" else "run.review")
+            assert last["op"] == ("run.end" if success else "run.review")
             if mode == "lost":
                 assert "Team / Two" not in page("read")
+            if mode == "drift":
+                assert "UnexpectedClick" not in page("read")
+        allow(maxRows=263)
+        text = page("open", base + "/plugin-cascader.html?bulk")
+        cmd[3] = re.search(r"\[(\d+) input", text).group(1)
+        page("type", cmd[3], "Team")
+        names.write_text("\n".join(f"Team / {i}" for i in range(263)), encoding="utf8")
+        grant(cli(*cmd, "--preview"), "bulk")
+        result = cli(*cmd, "--apply", "--task-id", "bulk")
+        assert result["added"] == result["selected"] == 263 and not result["skipped"]
+        events = cli("audit", "sample", "--task", "bulk")
+        counts = [0] + [e["detail"]["verified"] for e in events if e["op"] == "batch"]
+        assert counts[-1] == 263 and len(counts) < 264
+        assert all(1 <= b - a <= 8 for a, b in zip(counts, counts[1:]))
     finally:
         page("stop")
         time.sleep(0.5)

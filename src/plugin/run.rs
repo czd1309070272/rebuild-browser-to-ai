@@ -129,9 +129,10 @@ async fn apply_selection(
         .collect::<Vec<_>>();
     let n = pending.len();
     if apply {
+        let mut batch = if custom { 1 } else { 20 };
         while !pending.is_empty() {
             let current: Snapshot = serde_json::from_value(raw.clone())?;
-            let k = pending.len().min(if custom { 1 } else { 20 });
+            let k = pending.len().min(batch);
             let mut indices = vec![];
             for path in &pending[..k] {
                 let hits = current
@@ -143,13 +144,15 @@ async fn apply_selection(
                 ensure!(hits.len() == 1 && !hits[0].1.disabled, "option changed");
                 indices.push(hits[0].0);
             }
-            gate.append(&scope, &raw, &indices).await?;
-            expected.extend(pending.drain(..k));
+            let attempted = gate.append(&scope, &raw, &indices).await?;
+            expected.extend(pending.drain(..attempted));
             expected.sort();
             let mut matched = false;
-            for _ in 0..15 {
-                if custom {
-                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            // Read immediately. Retain a bounded grace period for async rendering
+            // and transient focus loss without ever replaying an uncertain click.
+            for delay in [0, 4, 8, 16, 32].into_iter().chain([50; 14]) {
+                if delay > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                 }
                 raw = gate.read(custom).await?;
                 if custom && raw["retry"] == true {
@@ -158,6 +161,9 @@ async fn apply_selection(
                 let mut actual: Vec<String> = serde_json::from_value(raw["selected"].clone())?;
                 actual.sort();
                 if actual == expected && (!custom || pending.is_empty() || raw["ready"] == true) {
+                    if custom {
+                        batch = if delay == 0 && attempted == k { (batch * 2).min(8) } else { 1 };
+                    }
                     matched = true;
                     break;
                 }

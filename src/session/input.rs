@@ -87,18 +87,18 @@ impl Session {
     }
 
     pub(super) async fn call_on(&self, backend: i64, func: &str, args: Value) -> Result<Value> {
-        let mut v = self.call_result(backend, func, args, true).await?;
+        let mut v = self.call_result(backend, func, args, true, false).await?;
         Ok(v.get_mut("value").map(Value::take).unwrap_or_default())
     }
 
-    async fn call_result(&self, backend: i64, func: &str, args: Value, by_value: bool) -> Result<Value> {
+    pub(super) async fn call_result(&self, backend: i64, func: &str, args: Value, by_value: bool, await_promise: bool) -> Result<Value> {
         let oid = self.object_id(backend).await?;
         let r = self
             .cdp()
             .send(
                 "Runtime.callFunctionOn",
                 json!({"objectId": oid, "functionDeclaration": func, "arguments": args,
-                       "returnByValue": by_value}),
+                       "returnByValue": by_value, "awaitPromise": await_promise}),
                 self.s(),
             )
             .await?;
@@ -301,7 +301,7 @@ impl Session {
             .await
             .map_err(|e| anyhow!("cannot focus element {id}: {e}"))?;
         // select existing content (inputs, textareas, editable regions) so the text replaces it
-        let selected = self.call_result(bid, include_str!("select_all.js"), json!([{"value":watch}]), false).await?;
+        let selected = self.call_result(bid, include_str!("select_all.js"), json!([{"value":watch}]), false, false).await?;
         let inserted = self.insert_text(text).await;
         let Some(handle) = selected["objectId"].as_str() else {
             return inserted.map(|_| None);

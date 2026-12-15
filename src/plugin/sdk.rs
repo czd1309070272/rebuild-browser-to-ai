@@ -157,14 +157,18 @@ impl<'a> Gate<'a> {
         }
         Ok(raw)
     }
-    pub async fn append(&self, scope: &str, raw: &Value, indices: &[usize]) -> Result<()> {
+    pub async fn append(&self, scope: &str, raw: &Value, indices: &[usize]) -> Result<usize> {
         self.check()?;
         self.scope(scope)?;
         ensure!(
             self.spec.kind == Kind::Selection && !indices.is_empty(),
             "unsupported operation"
         );
-        self.session.selection(self.target, raw, indices).await?;
-        Ok(())
+        let limit = if raw["kind"] == "cascader" { 8 } else { 20 };
+        ensure!(indices.len() <= limit, "oversized selection batch");
+        let reply = self.session.selection(self.target, raw, indices).await?;
+        let attempted = reply["attempted"].as_u64().context("missing batch receipt")?;
+        ensure!((1..=indices.len() as u64).contains(&attempted), "invalid batch receipt");
+        Ok(attempted as usize)
     }
 }
