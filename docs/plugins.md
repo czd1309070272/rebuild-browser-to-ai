@@ -75,10 +75,11 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 
 ## 外部签名检查点
 
-使用 [独立审计工具](../scripts/plugin-audit.py) 在受信任审计机上对一致的 SQLite 备份做检查。审计私钥、可信签名人清单和最新检查点由审计方单独保管，勿放在 Agent 可写目录。签名前先用上一份检查点验证历史连续性。用设备的稳定标识，避免跨设备误验。
+使用 [独立审计工具](../scripts/plugin-audit.py) 在受信任审计机上对一致的 SQLite 备份做检查。审计私钥、可信签名人清单和最新检查点由审计方单独保管，勿放在 Agent 可写目录。每台设备固定使用同一个受保护的检查点目录，保留并备份其中的 `.latest`。首次用 `--initial`，续签强制验证最新检查点签名和历史连续性。更换目录或删除状态会失去防重复初始化保护。异常中断后，先核对签名和最新状态、确认无签名进程，再清理遗留 `.lock` 目录。用设备的稳定标识，避免跨设备误验。
 
 ```text
-python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json sign --key audit-key
+python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json sign --initial --key audit-key --signers allowed_signers --identity auditor
+python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day2.json sign --previous-checkpoint day1.json --key audit-key --signers allowed_signers --identity auditor
 python scripts/plugin-audit.py registry.sqlite --device test-pc --checkpoint day1.json verify --signers allowed_signers --identity auditor
 ```
 

@@ -35,15 +35,50 @@ def check(db, device, anchor=None):
     return dict(schema=NAMESPACE, device=device, count=count, head=previous)
 
 
-def verify(args):
-    data = args.checkpoint.read_bytes()
+def verify(args, checkpoint):
+    data = checkpoint.read_bytes()
     subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(args.signers),
-                    "-I", args.identity, "-n", NAMESPACE, "-s", str(args.checkpoint) + ".sig"],
+                    "-I", args.identity, "-n", NAMESPACE, "-s", str(checkpoint) + ".sig"],
                    input=data, check=True, stdout=subprocess.DEVNULL)
     anchor = json.loads(data)
     if anchor["schema"] != NAMESPACE or anchor["device"] != args.device:
         raise ValueError("checkpoint namespace or device mismatch")
     return anchor
+
+
+def sign(args):
+    # Keep this directory under the auditor's control, separate from DB exports.
+    folder = args.checkpoint.resolve().parent
+    device = hashlib.sha256(args.device.encode()).hexdigest()
+    latest = folder / (device + ".latest")
+    lock = folder / (device + ".lock")
+    lock.mkdir()
+    try:
+        anchor = None
+        if args.initial:
+            if latest.exists():
+                raise ValueError("device already initialized")
+        else:
+            anchor = verify(args, args.previous_checkpoint)
+            if json.loads(latest.read_bytes()) != anchor:
+                raise ValueError("previous checkpoint is stale")
+        tip = check(args.db, args.device, anchor)
+        if Path(str(args.checkpoint) + ".sig").exists():
+            raise ValueError("signature already exists")
+        data = json.dumps(tip, sort_keys=True).encode()
+        with args.checkpoint.open("xb") as f:
+            f.write(data)
+        subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(args.key),
+                        "-n", NAMESPACE, str(args.checkpoint)], check=True)
+        if verify(args, args.checkpoint) != tip:
+            raise ValueError("signed checkpoint changed")
+        pending = lock / "pending"
+        pending.write_bytes(data)
+        pending.replace(latest)
+        return tip
+    finally:
+        (lock / "pending").unlink(missing_ok=True)
+        lock.rmdir()
 
 
 def main():
@@ -52,20 +87,21 @@ def main():
     parser.add_argument("--device", required=True)
     parser.add_argument("--checkpoint", type=Path, required=True)
     modes = parser.add_subparsers(dest="mode", required=True)
-    modes.add_parser("sign").add_argument("--key", type=Path, required=True)
-    verifier = modes.add_parser("verify")
-    verifier.add_argument("--signers", type=Path, required=True)
-    verifier.add_argument("--identity", required=True)
+    signer = modes.add_parser("sign")
+    signer.add_argument("--key", type=Path, required=True)
+    history = signer.add_mutually_exclusive_group(required=True)
+    history.add_argument("--initial", action="store_true")
+    history.add_argument("--previous-checkpoint", type=Path)
+    for mode in (signer, modes.add_parser("verify")):
+        mode.add_argument("--signers", type=Path, required=True)
+        mode.add_argument("--identity", required=True)
     args = parser.parse_args()
-    anchor = verify(args) if args.mode == "verify" else None
-    tip = check(args.db, args.device, anchor)
     if args.mode == "sign":
-        if Path(str(args.checkpoint) + ".sig").exists():
-            raise ValueError("signature already exists")
-        with args.checkpoint.open("xb") as f:
-            f.write(json.dumps(tip, sort_keys=True).encode())
-        subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(args.key),
-                        "-n", NAMESPACE, str(args.checkpoint)], check=True)
+        tip = sign(args)
+        anchor = tip
+    else:
+        anchor = verify(args, args.checkpoint)
+        tip = check(args.db, args.device, anchor)
     tip["signed_through"] = (anchor or tip)["count"]
     print(json.dumps(tip))
 
