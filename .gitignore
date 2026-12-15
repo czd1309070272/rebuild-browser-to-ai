@@ -52,5 +52,6 @@
 !/tests/plugin_baseline.py
 !/tests/plugin_test.py
 !/tests/plugin_sdk.py
+!/tests/plugin_evolution.py
 !/tests/plugin_verifier.py
 !/tests/plugin_audit_test.py

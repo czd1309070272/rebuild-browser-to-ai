@@ -330,7 +330,7 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 
 ## 插件命令
 
-`aib plugin help` 列出管理命令，`aib plugin capabilities` 查询选择与只读文本筛选能力。用 `plugin discover --task TEXT` 查找已启用的插件，`plugin run ID --target N --file PATH --preview` 预览。执行端必须配置 `plugins/policy.json`，写入前用 `plugin grant` 授权预览。权限扩大时，直接启用、回滚与 SSH 同步均要求在执行端另行审核。详见 [插件开发与授权](docs/plugins.md)。
+`aib plugin observe` 上报开发信号，`work` 查询状态，`draft` 导出草稿，`submit` 提交验证。`aib plugin help` 列出管理命令，`aib plugin capabilities` 查询选择与只读文本筛选能力。用 `plugin discover --task TEXT` 查找已启用的插件，`plugin run ID --target N --file PATH --preview` 预览。执行端必须配置 `plugins/policy.json`，写入前用 `plugin grant` 授权预览。权限扩大时，直接启用、回滚与 SSH 同步均要求在执行端另行审核。详见 [插件开发与授权](docs/plugins.md)。
 
 ## 代码结构
 

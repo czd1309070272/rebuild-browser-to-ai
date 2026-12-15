@@ -72,9 +72,26 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 
 任务 ID 在执行端按插件去重。断线先查状态，取消在下一批开始前生效，已发生的页面变更保留。控制端 audit 可查看回执是否核对成功。级联搜索结果必须覆盖折叠标签中的全部已选项，否则停止并提示检查。UAT 单次测得 200 个完整路径追加 20.638 秒，重复执行新增 0。计时来自执行端，不含登录和预先筛选。
 
+## M8 开发任务协议
+
+调用方 Agent 负责观察和编写代码，CLI 负责去重、预算、草稿和状态迁移。每条命令都可由新进程执行。下例使用不含业务数据的任务 ID，输出目录必须不存在。
+
+```text
+aib plugin observe order-lines --task-id t01 --signal missing --component table --capability records.v1
+aib plugin work order-lines
+aib plugin draft order-lines ./try1
+# Agent 在 try1 内实现 plan 并复查清单
+aib plugin submit order-lines ./try1 --task-id t01 --tokens 850
+aib plugin report order-lines
+```
+
+- `missing`、`recurring`、`slow` 由 Agent 确认后上报。`repeat --count 11` 超过十次进入评估。连续两个不同任务的同类 `fault` 才启动修复。`login`、`offline`、`denied` 和 `success` 中断故障计数。无法确定原因用 `uncertain`，人机验证用 `challenge` 或 `suspected-block`，立即暂停并转人工，禁止尝试绕过。人工确认后由本机操作员运行 `plugin review ID --ack TASK` 关闭此次记录，再重新评估。
+- 每个插件 ID 只允许一个开发任务。可传 `--benefit-ms` 和 `--cost-ms` 比较预估收益和开发成本。默认时间窗 1800 秒、上报 Token 上限 12000，可用 `--seconds` 和 `--max-tokens` 调整。按 Agent 声明累计，不读取模型账单。首次尝试后最多修复两轮。
+- `draft` 和 `repair` 可导出新目录。修复沿用上一候选源码，默认递增补丁号。每次 submit 重新验证。仅 `ready` 可进入晋级。在验证中断超过 120 秒后用 `plugin recover ID` 转回修复或耗尽，不自动重放业务操作。任务状态和失败摘要见 history。没有后台模型进程。
+
 ## Agent 迭代与版本晋级
 
-当前由调用方组织以下步骤。自动触发、调度和跨任务复用见[自主进化方案](plugin-architecture.md#61-自主进化流程)，属于后续规划。
+手动管理仍可用以下命令。整体设计见[自主进化方案](plugin-architecture.md#61-自主进化流程)。
 
 1. 先用 `plugin discover` 查找匹配能力。存在已启用版本时，读取 `plugin list`，记录当前摘要，在工作区编辑候选源码并递增版本。保留作用域与权限。
 2. 运行 `aib plugin promote DIR --base ACTIVE_DIGEST --reason "修复唯一匹配"`。宿主校验版本递增、独立样本、权限不扩大、基线未变和锁定状态。通过后安装并切换。旧任务的记录仍绑定原摘要。

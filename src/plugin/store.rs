@@ -25,6 +25,31 @@ impl Store {
         Ok(Self { db, root })
     }
 
+    pub fn transition(
+        &self,
+        id: &str,
+        f: impl FnOnce(Value, &str) -> Result<Value>,
+    ) -> Result<Value> {
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let old = super::evolution::latest(&self.events(id)?);
+        let active = self.active(id)?;
+        let state = f(old.clone(), &active)?;
+        if state != old {
+            Self::append(
+                &tx,
+                id,
+                state["candidate"].as_str().unwrap_or(&active),
+                "evolution",
+                state.clone(),
+            )?;
+        }
+        tx.commit()?;
+        Ok(state)
+    }
+
     pub fn event(&self, id: &str, hash: &str, op: &str, detail: Value) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         if op == "run.start" {

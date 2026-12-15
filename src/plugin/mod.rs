@@ -1,4 +1,5 @@
 //! Local lifecycle commands. Browser integration lives outside this module.
+mod evolution;
 #[cfg(windows)]
 mod limits;
 mod package;
@@ -17,6 +18,9 @@ use store::Store;
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin promote <folder> --base DIGEST --reason TEXT
 aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
+aib plugin observe ID --task-id TASK --signal SIGNAL [--component KIND --capability CAP --count N]
+aib plugin work|recover ID | review ID --ack TASK
+aib plugin draft ID NEW_DIR | submit ID DIR --task-id TASK --tokens N
 aib plugin capabilities
 aib plugin grant <id> --preview-id ID --task-id ID
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
@@ -41,6 +45,9 @@ pub fn command(args: &[String]) -> Result<Value> {
     let id = key.split('@').next().unwrap_or("");
     let mut db = Store::open()?;
     match op {
+        "observe" | "work" | "review" | "draft" | "submit" | "recover" => {
+            evolution::command(&mut db, args)
+        }
         "capabilities" => Ok(json!({"apiVersion":1,"operations":sdk::REGISTRY})),
         "grant" => policy::grant(
             &db,
