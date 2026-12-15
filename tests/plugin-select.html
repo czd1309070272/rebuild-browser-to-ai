@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Batch selection fixture</title>
+<label>Members <select multiple size="6" id="members"></select></label>
+<output id="result"></output>
+<button id="fold">Collapse / expand</button>
+<form><button>Submit</button></form>
+<script>
+const field = document.querySelector('select');
+for (let i = 1; i <= 200; i++) field.add(new Option('Member' + i, String(i)));
+field.add(new Option('Existing', 'existing', true, true));
+field.add(new Option('Duplicate', 'a'));
+field.add(new Option('Duplicate', 'b'));
+field.add(new Option('Blocked', 'blocked'));
+field.lastChild.disabled = true;
+let submits = 0;
+function report() {
+  const values = [...field.selectedOptions].map(o => o.value);
+  document.querySelector('output').textContent =
+    'Count=' + values.length + ' retained=' + values.includes('existing') + ' submits=' + submits;
+}
+field.onchange = report;
+document.querySelector('form').onsubmit = e => { e.preventDefault(); submits++; report(); };
+document.querySelector('#fold').onclick = () => { field.hidden = !field.hidden; };
+report();
+</script>
