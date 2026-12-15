@@ -65,6 +65,8 @@ aib --remote pc2 plugin cancel batch-select --task-id trial-02
 
 ## Agent 迭代与版本晋级
 
+当前由调用方组织以下步骤。自动触发、调度和跨任务复用见[自主进化方案](plugin-architecture.md#61-自主进化流程)，属于后续规划。
+
 1. 先用 `plugin discover` 查找匹配能力。存在已启用版本时，读取 `plugin list`，记录当前摘要，在工作区编辑候选源码并递增版本。保留作用域与权限。
 2. 运行 `aib plugin promote DIR --base ACTIVE_DIGEST --reason "修复唯一匹配"`。宿主校验版本递增、独立样本、权限不扩大、基线未变和锁定状态。通过后安装并切换。旧任务的记录仍绑定原摘要。
 3. 失败时读取 `report` 和 `history`，用新版本号修复，最多自动重试两次。必要时用 `test --parent VERSION` 指向失败候选。不得替换标准测试、自动解除用户锁定或绕过授权。只有 Agent 负责编写修复，宿主不调用外部模型。
