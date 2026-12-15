@@ -463,7 +463,11 @@ impl eframe::App for App {
             .frame(egui::Frame::new().fill(SIDE).inner_margin(Margin::symmetric(14, 18)))
             .show(ui, |ui| {
                 kit::brand(ui);
-                ui.add_space(22.0);
+                let compact = ui.available_height() < 540.0;
+                if compact {
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                }
+                ui.add_space(if compact { 8.0 } else { 22.0 });
                 let total = self.sessions.len() + self.rinfo.values().map(|i| i.sessions.len()).sum::<usize>();
                 let n = total.to_string();
                 let items = [
@@ -488,7 +492,7 @@ impl eframe::App for App {
                         kit::status_dot(ui, if found.is_some() { GOOD } else { BAD }, false);
                         ui.label(RichText::new(if found.is_some() { "aib 已就绪" } else { "找不到 aib.exe" }).size(13.0).color(MUTED));
                     });
-                    if let Some(p) = &found {
+                    if let Some(p) = &found && ui.available_height() >= 18.0 {
                         let s = p.display().to_string();
                         let short: String = if s.chars().count() > 30 { format!("…{}", s.chars().skip(s.chars().count() - 28).collect::<String>()) } else { s };
                         ui.label(mono(short, 11.0).color(DIM));
