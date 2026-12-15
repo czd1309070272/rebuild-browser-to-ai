@@ -331,10 +331,6 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 
 主程序在 [src/](src)，CLI 和 MCP 共用 [Runner](src/mcp/mod.rs)。桌面启动器 [launcher/](launcher) 是独立的 Rust crate。完整目录树、调用链、启动配置查找规则和按问题定位的回归套件见 [架构与维护索引](docs/architecture.md)。
 
-## 操作手册
-
-[`playbooks/`](playbooks) 放着简短的纯文本笔记，按意图和大致步骤描述某个网站的流程（不含元素编号和凭据），让 AI 第二次做得更快，按钮变了也能自己适应。例如 [`tieba-post.md`](playbooks/tieba-post.md)。手册不代表授权：最终的发布、付款、发送一定要用户明确同意。
-
 ## 测试
 
 ```powershell
