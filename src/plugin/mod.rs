@@ -7,6 +7,7 @@ mod policy;
 pub mod run;
 mod sdk;
 mod store;
+mod verifier;
 use anyhow::{Context, Result, ensure};
 use package::{Package, digest};
 use serde_json::{Value, json};

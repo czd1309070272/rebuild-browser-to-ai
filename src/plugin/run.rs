@@ -41,7 +41,7 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
             .iter()
             .rev()
             .find(|e| e["op"] == "test" && e["digest"] == hash)
-            .is_some_and(|e| e["detail"]["pass"] == true),
+            .is_some_and(|e| super::verifier::passed(e, &hash)),
         "missing verification"
     );
     ensure!(

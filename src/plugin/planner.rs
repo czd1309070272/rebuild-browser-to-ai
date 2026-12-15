@@ -154,38 +154,3 @@ pub fn plan(pkg: &Package, input: &[String], snapshot: &Snapshot) -> Result<Plan
     }
     Ok(result)
 }
-
-pub fn verify(pkg: &Package) -> Result<()> {
-    if super::sdk::resolve(&pkg.manifest)?.kind == super::sdk::Kind::Records {
-        let rows = ["North".to_string(), "South".to_string()];
-        ensure!(
-            records(pkg, &["*".into()], &rows)? == rows,
-            "records wildcard fixture"
-        );
-        return Ok(());
-    }
-    let mut options: Vec<_> = (1..=200)
-        .map(|i| OptionRow {
-            path: format!("Team / Member{i}"),
-            disabled: false,
-        })
-        .collect();
-    for path in ["A / Same", "B / Same", "Blocked"] {
-        options.push(OptionRow {
-            path: path.into(),
-            disabled: path == "Blocked",
-        });
-    }
-    let snap = Snapshot {
-        options,
-        selected: vec!["Team / Member1".into()],
-    };
-    let mut rows: Vec<_> = (1..=200).map(|i| format!("Member{i}")).collect();
-    rows.extend(["Same", "Missing", "Blocked", "Member2", "B / Same"].map(String::from));
-    let p = plan(pkg, &rows, &snap).context("selection.v1 fixture")?;
-    ensure!(
-        p.indices == (1..200).chain([201]).collect::<Vec<_>>() && p.skipped.len() == 5,
-        "fixture mismatch"
-    );
-    Ok(())
-}

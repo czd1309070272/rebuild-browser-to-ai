@@ -142,9 +142,14 @@ impl Store {
             "candidate",
             json!({"version":m.version,"parent":base,"reason":reason}),
         )?;
-        let start = std::time::Instant::now();
-        let result = super::planner::verify(pkg);
-        self.event(&m.id,&hash,"test",json!({"pass":result.is_ok(),"error":result.as_ref().err().map(|e|e.to_string()),"elapsedMs":start.elapsed().as_millis() as u64,"suite":m.requires[0],"sdk":1,"policy":1}))?;
+        let active = self.active(&m.id)?;
+        let prior = if !active.is_empty() && active != hash {
+            Some(self.snapshot(&active)?)
+        } else {
+            None
+        };
+        let (detail, result) = super::verifier::validate(pkg, &hash, &active, prior.as_ref());
+        self.event(&m.id, &hash, "test", detail)?;
         result?;
         Ok(hash)
     }
@@ -228,7 +233,7 @@ impl Store {
                     .iter()
                     .rev()
                     .find(|e| e["op"] == "test" && e["digest"] == hash)
-                    .is_some_and(|e| e["detail"]["pass"] == true),
+                    .is_some_and(|e| super::verifier::passed(e, hash)),
                 "missing passing report"
             );
         }
