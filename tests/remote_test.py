@@ -1,5 +1,6 @@
 """Controlling another computer's browsers: `aib serve` (the small server), `aib remote`, `--remote`,
 `aib mcp --remote`. The "other computer" is a second AIB_HOME on this one, reached over loopback."""
+import threading, re
 import json, os, socket, subprocess, sys, tempfile, time
 
 exe, base = sys.argv[1], sys.argv[2]
@@ -105,7 +106,73 @@ try:
     check("run approved plugin on remote", code == 0 and '"added":2' in out, out)
     code, out = aib("--remote", "pc2", "plugin", "status", "batch-select", "--task-id", "remote-trial")
     check("retrieve remote receipt", code == 0 and "run.end" in out and digest in out, out)
+    def discard(task, rows, target=1):
+        request = dict(token=TOKEN, session="rt", op="plugin", id="batch-select", digest=digest,
+                       task=task, apply=True, rows=rows, target=target)
+        with socket.create_connection(("127.0.0.1", port), 5) as sock:
+            sock.sendall((json.dumps(request) + "\n").encode())
+
+    def wait_phase(task, phase):
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            reply = json.loads(raw(port, dict(token=TOKEN, op="plugin_task", session="rt",
+                                              id="batch-select", task=task)))
+            if reply.get("result", {}).get("op") == phase:
+                return reply["result"]
+            time.sleep(0.01)
+        raise AssertionError((task, phase, reply))
+
+    with open(names, "w") as file:
+        file.write("Member3")
+    approve("lost")
+    discard("lost", ["Member3"])
+    assert wait_phase("lost", "run.end")["detail"]["summary"]["added"] == 1
+    code, out = aib(*run, "--apply", "--task-id", "lost")
+    check("replay refused after disconnect", code != 0 and "duplicate task" in out, out)
+    events = json.loads(aib("plugin", "audit", "batch-select", "--task", "lost", env=env_srv)[1])
+    assert [e["op"] for e in events] == ["run.start", "batch", "run.end"]
+    assert "Count=4 retained=true submits=0" in aib("--remote", "pc2", "--session", "rt", "read")[1]
+
+    # A real long-running selection gives us a cancellation window after batch one.
+    page = aib("--remote", "pc2", "--session", "rt", "open", base+"/plugin-cascader.html?slow")[1]
+    target = re.search(r"\[(\d+) input", page).group(1)
+    run[run.index("--target")+1] = target
+    assert aib("--remote", "pc2", "--session", "rt", "type", target, "Team")[0] == 0
+    rows = [f"Team / {i}" for i in range(20)]
+    with open(names, "w") as file:
+        file.write("\n".join(rows))
+    approve("interrupt")
+    discard("interrupt", rows, int(target))
+    wait_phase("interrupt", "batch")
+    code, out = aib("--remote", "pc2", "plugin", "cancel", "batch-select", "--task-id", "interrupt")
+    assert code == 0 and json.loads(out)["cancel_requested"], out
+    wait_phase("interrupt", "run.review")
+    events = json.loads(aib("plugin", "audit", "batch-select", "--task", "interrupt", env=env_srv)[1])
+    assert 0 < sum(e["op"] == "batch" for e in events) < len(rows)
     aib("--remote", "pc2", "stop", "--session", "rt")
+
+    with socket.socket() as stub:
+        stub.bind(("127.0.0.1", 0))
+        stub.listen()
+        stub.settimeout(10)
+
+        def mismatch():
+            for key in ("hello", "task", "digest"):
+                conn, _ = stub.accept()
+                with conn:
+                    msg = json.loads(conn.makefile("rb").readline())
+                    receipt = dict(task=msg.get("task"), digest=msg.get("digest"))
+                    receipt[key] = "wrong"
+                    conn.sendall((json.dumps(dict(ok=True, text="stub", result=receipt))+"\n").encode())
+
+        server = threading.Thread(target=mismatch, daemon=True)
+        server.start()
+        assert aib("remote", "add", "stub", f"127.0.0.1:{stub.getsockname()[1]}", TOKEN)[0] == 0
+        for key in ("task", "digest"):
+            code, out = aib("--remote", "stub", *run[2:], "--preview", "--task-id", key)
+            check("reject wrong receipt " + key, code != 0 and "unexpected receipt" in out, out)
+        server.join(2)
+        aib("remote", "remove", "stub")
 
     code, out = aib("--remote", "pc2", "open", f"{base}/forms.html", "--session", "rt")
     check("open on the other computer", code == 0 and "Form test" in out, out)
