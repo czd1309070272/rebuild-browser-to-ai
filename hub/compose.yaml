@@ -1,0 +1,27 @@
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: ${AIB_DB_PASSWORD:?required}
+    volumes:
+      - pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  hub:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: on-failure
+    ports:
+      - "127.0.0.1:7810:7810"
+    environment:
+      AIB_HUB_BIND: 0.0.0.0:7810
+      DATABASE_URL: postgresql://hub:${AIB_DB_PASSWORD:?required}@db:5432/hub
+      AIB_HUB_ADMINS: ${AIB_HUB_ADMINS:?required}
+volumes:
+  pg:

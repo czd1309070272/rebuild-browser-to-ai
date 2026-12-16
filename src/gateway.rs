@@ -1,4 +1,6 @@
 //! Separate registry from legacy remotes. Only health is retried across addresses.
+#[path = "gateway_hub.rs"]
+mod hub;
 #[path = "gateway_watch.rs"]
 mod watch;
 use aib_link::{Answer, Identity, Message, discovery, exchange, lan, pair_code, valid_pin};
@@ -18,6 +20,8 @@ struct Row {
     name: String,
     address: SocketAddr,
     paused: bool,
+    #[serde(default)]
+    shared: bool,
 }
 fn root() -> PathBuf {
     crate::home::root().join("gateway")
@@ -99,7 +103,7 @@ async fn update(me: &Identity, dir: &Path, scan: bool) -> Result<serde_json::Val
         nodes.push(serde_json::json!({"node":row,"online":online}));
     }
     Ok(
-        serde_json::json!({"watching":watch::running()? && root().join("watch.enabled").exists(),"gateway":me.id(),"nodes":nodes,"candidates":found}),
+        serde_json::json!({"hub":hub::state()?,"host_shared":root().join("share-host").exists(),"watching":watch::running()? && root().join("watch.enabled").exists(),"gateway":me.id(),"nodes":nodes,"candidates":found}),
     )
 }
 fn lock() -> Result<fs::File> {
@@ -118,6 +122,24 @@ pub async fn run(args: &[String]) -> Result<()> {
     let cmd = args.first().map(String::as_str).unwrap_or("list");
     if matches!(cmd, "start" | "stop" | "watch") {
         return watch::supervisor(cmd, &me).await;
+    }
+    if matches!(cmd, "join" | "leave" | "share-host" | "unshare-host") {
+        let _lock = lock()?;
+        match cmd {
+            "join" => {
+                hub::join(&me, args).await?;
+                watch::supervisor("start", &me).await?;
+            }
+            "leave" => hub::leave()?,
+            "share-host" => {
+                ensure!(!hub::state()?.is_null());
+                fs::write(root().join("share-host"), b"1")?;
+            }
+            _ => {
+                let _ = fs::remove_file(root().join("share-host"));
+            }
+        }
+        return Ok(());
     }
     if cmd == "identity" {
         println!("{}", me.id());
@@ -152,6 +174,7 @@ pub async fn run(args: &[String]) -> Result<()> {
             name,
             address,
             paused: false,
+            shared: false,
         };
         eprintln!("Compare on node: {}", pair_code(&me.id(), id));
         ensure!(
@@ -168,6 +191,11 @@ pub async fn run(args: &[String]) -> Result<()> {
     }
     let mut row = get(id)?;
     match cmd {
+        "share" | "unshare" => {
+            ensure!(!hub::state()?.is_null());
+            row.shared = cmd == "share";
+            save(&row)?;
+        }
         "pause" | "resume" => {
             row.paused = cmd == "pause";
             save(&row)?;

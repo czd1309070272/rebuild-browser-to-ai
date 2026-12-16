@@ -47,6 +47,10 @@ cargo build --release
 .\target\release\aib.exe --session demo stop
 ```
 
+## 集中管理（H3）
+
+[Hub 管理台](hub/README.md) 提供设备目录、工作区隔离、网关注册、Agent 授权与审计。启动器「设备与网关」可加入 Hub，按设备选择共享。独立使用 AIB 不依赖 Hub。
+
 ## 轻量节点与网关（H2）
 
 根工作区同时构建 aib 和 aib-node。启动器的「设备与网关」支持发现、配对、暂停、恢复及解除配对。节点仅运行内置离线测试页。[局域网试用与撤销](docs/hub-h2.md) · [独立构建和验证](docs/hub-h1.md) · [Hub 计划](docs/hub-plan.md)

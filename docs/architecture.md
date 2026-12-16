@@ -1,6 +1,6 @@
 # AIB 当前架构与维护索引
 
-[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md) · [网关与节点](hub-h2.md)
+[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md) · [网关与节点](hub-h2.md) · [Hub 管理台](../hub/README.md)
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 Cargo 工作区构建 `aib` 和 [轻量节点](hub-h1.md)，共用 Cargo.lock。桌面启动器 launcher/ 保持独立工作区。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
@@ -48,6 +48,8 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 .
 ├── AGENTS.md / README.md           改动约定与使用入口
 ├── Cargo.toml / Cargo.lock         工作区依赖
+├── hub/                            独立服务端、schema.sql、Vue 管理台与 Compose
+├── src/gateway_hub.rs              一次性注册、共享清单与出站心跳
 ├── protocol/                       Hub 消息与授权检查
 ├── runtime/Cargo.toml              共享运行库，入口 src/runtime.rs
 ├── node/                           管道、局域网服务与内置页面

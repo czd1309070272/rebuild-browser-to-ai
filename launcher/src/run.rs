@@ -100,3 +100,17 @@ pub fn start_detached(exe: &Path, args: &[&str]) -> std::io::Result<()> {
     }
     c.spawn().map(|_| ())
 }
+pub fn enroll(exe:&Path,args:&[&str],code:&str)->(bool,String){
+    use std::io::Write;
+    let mut c=Command::new(exe);
+    c.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let result=(||->std::io::Result<_>{
+        let mut p=quiet(&mut c).spawn()?;
+        if let Some(mut stdin)=p.stdin.take(){writeln!(stdin,"{code}")?;}
+        p.wait_with_output()
+    })();
+    match result{
+        Ok(o) if o.status.success()=>(true,String::from_utf8_lossy(&o.stdout).trim().to_owned()),
+        _=>(false,"加入失败，请检查地址、注册码或现有成员关系。".into())
+    }
+}

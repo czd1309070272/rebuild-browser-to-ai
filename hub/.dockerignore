@@ -1,0 +1,12 @@
+**
+!web/
+!web/src/
+!web/src/**
+!web/*.json
+!web/vite.config.ts
+!web/index.html
+!src/
+!src/**
+!Cargo.toml
+!Cargo.lock
+!schema.sql

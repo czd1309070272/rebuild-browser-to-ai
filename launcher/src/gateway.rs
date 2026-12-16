@@ -14,6 +14,9 @@ pub struct Panel {
     confirm: Option<String>,
     selected: Option<String>,
     legacy: bool,
+    origin: String,
+    label: String,
+    code: String,
 }
 
 impl Panel {
@@ -25,6 +28,11 @@ impl Panel {
         if self.task.is_some() {
             return;
         }
+        let code = if args[0] == "join" {
+            std::mem::take(&mut self.code)
+        } else {
+            String::new()
+        };
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.task = Some(rx);
@@ -42,7 +50,11 @@ impl Panel {
                 let _ = tx.send(("code".into(), true, code));
                 ctx.request_repaint();
             }
-            let (ok, text) = run::aib(&exe, &cmd, &[]);
+            let (ok, text) = if args[0] == "join" {
+                run::enroll(&exe, &cmd, &code)
+            } else {
+                run::aib(&exe, &cmd, &[])
+            };
             let _ = tx.send((args[0].clone(), ok, text));
             ctx.request_repaint();
         });
@@ -112,9 +124,9 @@ impl Panel {
                     if kit::btn_ghost(
                         ui,
                         if watching {
-                            "停止后台更新"
+                            "停止后台连接"
                         } else {
-                            "后台更新地址"
+                            "启用后台连接"
                         },
                     )
                     .clicked()
@@ -130,6 +142,77 @@ impl Panel {
                 });
                 kit::caption(ui, "首次配对需在节点电脑确认。当前仅支持内置测试页。");
             });
+            let joined = self.snapshot["hub"].is_object();
+            kit::card(ui, |ui| {
+                if joined {
+                    let hub = &self.snapshot["hub"];
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(kit::bold(hub["space"].as_str().unwrap_or("Hub"), 17.));
+                        if hub["connected"] == true {
+                            kit::pill(ui, "Hub 已连接", GOOD)
+                        } else if self.snapshot["watching"] == true {
+                            kit::pill(ui, "等待连接", WARN)
+                        } else {
+                            kit::pill(ui, "已停止", MUTED)
+                        }
+                        ui.label(hub["origin"].as_str().unwrap_or_default());
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        let shared = self.snapshot["host_shared"] == true;
+                        if kit::btn(
+                            ui,
+                            if shared {
+                                "取消共享本机"
+                            } else {
+                                "共享本机"
+                            },
+                        )
+                        .clicked()
+                        {
+                            next = Some(vec![
+                                if shared { "unshare-host" } else { "share-host" }.into(),
+                            ]);
+                        }
+                        if kit::btn_ghost(ui, "退出 Hub").clicked() {
+                            self.confirm = Some("leave".into())
+                        }
+                    });
+                    if self.confirm.as_deref() == Some("leave") {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("停止共享并删除本机注册凭证？");
+                            if kit::btn_danger(ui, "确认退出").clicked() {
+                                next = Some(vec!["leave".into()]);
+                                self.confirm = None;
+                            }
+                            if kit::btn(ui, "取消").clicked() {
+                                self.confirm = None;
+                            }
+                        });
+                    }
+                } else {
+                    ui.collapsing("加入 AIB Hub", |ui| {
+                        kit::caption(ui, "加入后开启后台连接。仅上报你主动共享的设备。");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.origin)
+                                .hint_text("https://hub.example.com"),
+                        );
+                        ui.add(egui::TextEdit::singleline(&mut self.label).hint_text("网关名称"));
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.code)
+                                .password(true)
+                                .hint_text("一次性注册码"),
+                        );
+                        if kit::btn_primary(ui, "加入工作区").clicked() {
+                            next = Some(vec![
+                                "join".into(),
+                                self.origin.trim().to_string(),
+                                self.label.trim().to_string(),
+                            ]);
+                        }
+                    });
+                }
+            });
+            ui.add_space(10.);
             if let Some(nodes) = self.snapshot["nodes"].as_array() {
                 ui.add_space(12.);
                 kit::caption(ui, &format!("已配对 · {}", nodes.len()));
@@ -162,6 +245,24 @@ impl Panel {
                                     if paused { "resume" } else { "pause" }.into(),
                                     id.into(),
                                 ]);
+                            }
+                            if joined {
+                                let shared = row["shared"] == true;
+                                if kit::btn_ghost(
+                                    ui,
+                                    if shared {
+                                        "取消共享"
+                                    } else {
+                                        "共享至 Hub"
+                                    },
+                                )
+                                .clicked()
+                                {
+                                    next = Some(vec![
+                                        if shared { "unshare" } else { "share" }.into(),
+                                        id.into(),
+                                    ]);
+                                }
                             }
                             if kit::btn_ghost(ui, "解除配对").clicked() {
                                 self.confirm = Some(id.into())

@@ -54,6 +54,7 @@ pub(super) async fn supervisor(cmd: &str, me: &Identity) -> Result<()> {
     }
     let lockfile = watch_file()?;
     lockfile.try_lock()?;
+    let connection = tokio::spawn(hub::maintain());
     while enabled.try_exists()? {
         // Resolve only paired device IDs. No unsolicited browser commands.
         if let Ok(found) = discovery::scan().await {
@@ -91,5 +92,6 @@ pub(super) async fn supervisor(cmd: &str, me: &Identity) -> Result<()> {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         }
     }
+    connection.abort();
     Ok(())
 }
