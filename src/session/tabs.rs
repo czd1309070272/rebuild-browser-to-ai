@@ -39,13 +39,11 @@ impl Session {
             },
             None => true,
         };
-        // While sharing a browser, only adopt popups opened by our own targets.
-        // Never fall back to another task's tab, even after our own tab closes.
-        for info in infos.iter().filter(|t| t["type"] == "page") {
-            let Some(id) = info["targetId"].as_str() else { continue };
-            if self.shared() && !self.tabs.iter().any(|t| info["openerId"].as_str() == Some(t.target_id.as_str())) {
-                continue;
-            }
+        for id in infos
+            .iter()
+            .filter(|t| t["type"] == "page")
+            .filter_map(|t| t["targetId"].as_str())
+        {
             if self.known.insert(id.to_string()) {
                 if let Ok(sid) = attach(self.cdp(), id).await {
                     if init_tab(self.cdp(), &sid, self.mode).await.is_ok() {
@@ -81,9 +79,7 @@ impl Session {
             self.sid = t.sid.clone();
         }
         if changed {
-            if !self.shared() {
-                let _ = self.cdp().send("Page.bringToFront", json!({}), self.s()).await;
-            }
+            let _ = self.cdp().send("Page.bringToFront", json!({}), self.s()).await;
             self.wait_ready().await;
         }
         changed

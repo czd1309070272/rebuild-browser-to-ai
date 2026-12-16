@@ -138,7 +138,7 @@ impl Session {
         let emu = self.emu.clone();
         // what the person or the AI entered on this page, so the new browser can put it back
         let state = self.capture_state().await;
-        let profile = std::sync::Arc::try_unwrap(self.browser).map_err(|_| anyhow!("stop named lanes before switching browser mode"))?.close_keep().await;
+        let profile = self.browser.close_keep().await;
         let mut s = Session::start(mode, Some(profile)).await?;
         s.put_back(mode, url, cookies, state, emu).await?;
         Ok(s)

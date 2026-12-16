@@ -153,24 +153,6 @@ cargo build --release
 - **后台**：已知会拦截无头浏览器的站点，自动改用一个放在屏幕外的真实窗口。名单记在 `%LOCALAPPDATA%\aib\headed-sites.txt`。
 - **可见**：`handoff` 使用，让人完成一步。
 
-### 同一登录下并行操作（CLI）
-
-先在同一 `--session` 的主页面完成登录。并行启动下面三条命令，每个任务后续都带原来的 `--lane`。不指定时仍操作主页面。`--page` 保留分页含义。
-
-```powershell
-aib open https://example.com/a --session demo --lane a
-aib open https://example.com/b --session demo --lane b
-aib open https://example.com/c --session demo --lane c
-aib read --session demo --lane b
-aib stop --session demo --lane b
-```
-
-用 `aib status` 查看命名任务。任务名会进入证据和远程审计，请勿放入敏感信息。逐行执行示例会按顺序打开。需要并行时由调用方同时发出命令。每个守护进程最多保留三个命名任务，主页面与命名任务合计最多三条页面命令同时执行。第四个命名任务会被拒绝，请先释放一个。相同任务内顺序发命令，跨任务不要复用控件编号。关闭整个会话会结束所有任务。
-
-同一浏览器共享同源 Cookie 和 localStorage，各页的 sessionStorage 独立。先逐页回读账号和业务数据，依赖单页令牌的站点可能仍需登录。不要混用不同账号，退出登录会影响其他任务。命名任务存在时保持窗口模式，需人工接管时先妥善处理草稿并释放各任务。远程使用时两端均需升级并重启对应服务和守护进程，附加 `--remote NAME`。MCP 保持原单会话接口。
-
-### 持久登录
-
 aib 使用**持久的浏览器配置目录**（`%LOCALAPPDATA%\aib\profile`），登录态可以跨次保留。登录由你自己完成：通过 `handoff`，或提前运行：
 
 ```powershell

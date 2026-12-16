@@ -54,9 +54,7 @@ struct Tab {
 }
 
 pub struct Session {
-    pub browser: std::sync::Arc<Browser>,
-    connection: Cdp,
-    named: bool,
+    pub browser: Browser,
     /// session id of the active tab (always `tabs[cur].sid`)
     sid: String,
     tabs: Vec<Tab>,
@@ -135,40 +133,14 @@ async fn attach(cdp: &Cdp, target_id: &str) -> Result<String> {
 
 impl Session {
     pub async fn start(mode: Mode, profile: Option<Profile>) -> Result<Self> {
-        let browser = std::sync::Arc::new(Browser::launch(mode, profile).await?);
+        let browser = Browser::launch(mode, profile).await?;
         let cdp = &browser.cdp;
         let log = crate::dev::enabled().then(|| record::spawn(cdp));
         wait::track_requests(cdp);
-        Self::attach_page(browser, mode, log, false).await
-    }
-
-    pub(crate) fn is_lane(&self) -> bool { self.named }
-
-    pub(crate) fn shared(&self) -> bool {
-        self.named || std::sync::Arc::strong_count(&self.browser) > 1
-    }
-
-    pub(crate) async fn fork(&self) -> Result<Self> {
-        Self::attach_page(self.browser.clone(), self.mode, self.log.clone(), true).await
-    }
-
-    async fn attach_page(browser: std::sync::Arc<Browser>, mode: Mode, log: Option<record::Shared>, named: bool) -> Result<Self> {
-        let connection = if named { browser.cdp.for_lane() } else { browser.cdp.clone() };
-        let cdp = &connection;
-        let t = cdp.send("Target.createTarget", json!({"url": "about:blank", "background":named}), None).await?;
+        let t = cdp.send("Target.createTarget", json!({"url": "about:blank"}), None).await?;
         let target_id = field(t.get(), "targetId")?;
-        let sid = match async {
-            let sid = attach(cdp, &target_id).await?;
-            init_tab(cdp, &sid, mode).await?;
-            Ok::<_, anyhow::Error>(sid)
-        }.await {
-            Ok(sid) => sid,
-            Err(e) => {
-                let _ = cdp.send("Target.closeTarget", json!({"targetId":target_id}), None).await;
-                if let Ok(owner) = std::sync::Arc::try_unwrap(browser) { owner.close().await; }
-                return Err(e);
-            }
-        };
+        let sid = attach(cdp, &target_id).await?;
+        init_tab(cdp, &sid, mode).await?;
 
         let mut known = HashSet::new();
         if let Ok(r) = cdp.send("Target.getTargets", json!({}), None).await {
@@ -182,7 +154,7 @@ impl Session {
         }
         known.insert(target_id.clone());
         let tabs = vec![Tab { target_id, sid: sid.clone() }];
-        Ok(Self { browser, connection, named, sid, tabs, cur: 0, known, elements: Vec::new(), ids_sid: String::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default(), snap_key: None, snap_cacheable: false })
+        Ok(Self { browser, sid, tabs, cur: 0, known, elements: Vec::new(), ids_sid: String::new(), last: None, mode, tab_note: None, last_view: Default::default(), last_view_top: None, last_click: None, log, receipt_at: 0, console_at: 0, net_at: 0, emu: Emu::default(), snap_key: None, snap_cacheable: false })
     }
 
     // ---------- tabs ----------
@@ -197,7 +169,7 @@ impl Session {
     }
 
     pub fn cdp(&self) -> &Cdp {
-        &self.connection
+        &self.browser.cdp
     }
 
     fn s(&self) -> Option<&str> {
@@ -205,14 +177,7 @@ impl Session {
     }
 
     pub async fn close(self) {
-        if self.named {
-            for tab in self.tabs {
-                let _ = self.browser.cdp.for_lane().send("Target.closeTarget", json!({"targetId":tab.target_id}), None).await;
-            }
-        }
-        if let Ok(owner) = std::sync::Arc::try_unwrap(self.browser) {
-            owner.close().await;
-        }
+        self.browser.close().await;
     }
 
     /// A browser command went unanswered: the page is frozen, this session is not usable.

@@ -123,21 +123,6 @@ try:
         json.dump([dict(plugin="batch-select", session="rt", origin=base, maxRows=200,
                         permissions=["selection.read", "selection.append"])], f)
 
-    # A default-page approval must never authorize another task in this browser.
-    lane = ["--lane", "staff"]
-    assert aib("--remote", "pc2", "--session", "rt", "open", base+"/plugin-select.html", *lane)[0] == 0
-    code, out = aib(*run, *lane, "--preview", "--task-id", "lane-deny")
-    check("named page cannot inherit primary plugin policy", code != 0 and "policy denied" in out, out)
-    with open(os.path.join(srv_home, "plugins", "policy.json"), "w") as f:
-        json.dump([dict(plugin="batch-select", session=s, origin=base, maxRows=200,
-                        permissions=["selection.read", "selection.append"]) for s in ("rt", "rt@staff")], f)
-    code, out = aib(*run, *lane, "--preview", "--task-id", "lane-preview")
-    check("plugin preview in explicitly authorized lane", code == 0, out)
-    assert aib("plugin", "grant", "batch-select", "--preview-id", "lane-preview", "--task-id", "lane-grant", env=env_srv)[0] == 0
-    code, out = aib(*run, "--apply", "--task-id", "lane-grant")
-    check("lane grant rejected on primary page", code != 0, out)
-    assert aib("--remote", "pc2", "--session", "rt", "stop", *lane)[0] == 0
-
     def approve(task):
         code, out = aib(*run, "--preview", "--task-id", task+"-preview")
         assert code == 0, out
@@ -240,16 +225,6 @@ try:
 
     code, out = aib("--remote", "pc2", "open", f"{base}/forms.html", "--session", "rt")
     check("open on the other computer", code == 0 and "Form test" in out, out)
-    for key in ("one", "two", "three"):
-        code, out = aib("--remote", "pc2", "open", base+"/forms.html", "--session", "rt", "--lane", key)
-        check("remote lane " + key, not code and "Form test" in out, out)
-        assert aib("--remote", "pc2", "type", "2", key, "--session", "rt", "--lane", key)[0] == 0
-    for key in ("one", "two", "three"):
-        code, out = aib("--remote", "pc2", "read", "--session", "rt", "--lane", key)
-        check("remote isolation " + key, not code and f'value="{key}"' in out, out)
-        assert aib("--remote", "pc2", "stop", "--session", "rt", "--lane", key)[0] == 0
-    check("remote lane audit records", {r["args"]["lane"] for r in audit_rows()
-          if r["op"] == "lane_call" and r["tool"] == "type" and r["args"]["session"] == "rt"} == {"one", "two", "three"})
     # id 1 is the layout table (tables are now tagged for `extract`); id 2 is the first field
     code, out = aib("--remote", "pc2", "type", "2", "hello remote", "--session", "rt")
     check("type on the other computer", 'value="hello remote"' in out, out)

@@ -74,20 +74,8 @@ impl Evidence {
     }
 
     fn in_folder(base: PathBuf) -> Option<Evidence> {
-        std::fs::create_dir_all(&base).ok()?;
-        let prefix = format!("{}-{}", now_ms() / 1000, std::process::id());
-        let mut dir = base.join(&prefix);
-        let mut seq = 0;
-        loop {
-            match std::fs::create_dir(&dir) {
-                Ok(()) => break,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    seq += 1;
-                    dir = base.join(format!("{prefix}{seq:04}"));
-                }
-                Err(_) => return None,
-            }
-        }
+        let dir = base.join(format!("{}-{}", now_ms() / 1000, std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
         prune(&base);
         Some(Evidence { dir, n: 0 })
     }

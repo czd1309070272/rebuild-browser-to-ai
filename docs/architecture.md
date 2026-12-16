@@ -8,14 +8,6 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 `plugin/store.rs` 在原 registry.sqlite 的 `plugin_sites` 表按插件 ID 保存唯一的站点归属。绑定写入审计，独立于版本摘要。启动器通过本机管理命令 `list --all` 分站点显示库存。运行时由 `cli/plugin.rs` 向会话请求 `plugin_catalog`，`session/selection.rs` 读取当前顶层 CDP 帧的实际安全源并核对 URL，`plugin/site.rs` 取两端同源、同摘要、已启用且未隔离的交集。执行时 `plugin/run.rs` 再查当前顶层源，`plugin/sdk.rs` 校验目标控件所属源和设备授权。新增原语必须沿用这条执行路径。非 HTTP(S) 页面没有可用插件，远端 RPC 不能修改归属。
 
-## 同浏览器并发
-
-CLI 守护进程在 `cli/mod.rs` 复用异步请求循环。`cli/lanes.rs` 管理主 Runner、最多三个命名 Runner 和总并发信号量。每个 Runner 独占一把异步锁，涉及进程工作目录的命令独占目录锁。调用方应等待同一任务上一步响应。守护进程结束前等待已接收请求完成。远程转发使用 lane_call、lane_stop、lane_plugin、lane_plugin_catalog，旧端识别不了时拒绝，避免误操作主页面。
-
-每个 Session 共享浏览器生命周期和 CDP 连接，按 target/session ID 区分页面。命名任务不自动切换浏览器模式，弹窗按 openerId 归属，元素映射、快照、动作回执和证据目录独立。任务超时后先核实结果再释放，浏览器进程崩溃会影响全部任务。开发模式的 Playwright 录制与导出只支持主页面。插件权限按 `会话@任务` 精确匹配。浏览器共享站点存储，任务分隔不提供安全沙箱。
-
-回归见 `tests/lanes_test.py` 和 `tests/remote_test.py`。前者用三个 HTTP 请求全部到达才响应的方式验证并行，后者通过回环服务验证路由。
-
 ## 执行端限速
 
 启动器 `launcher/src/speed.rs` 与内核共用 `src/pace_config.rs`。启动器原子替换 `AIB_HOME/speed.json`，默认目录为用户目录下的 `.aib`。缺省每秒 10 次，0 为极速，配置损坏会拒绝受控操作，可从启动器重新选档。不同数据目录独立。限速不构成针对同权限文件修改者或任意脚本的安全边界。
@@ -64,7 +56,6 @@ CLI 守护进程在 `cli/mod.rs` 复用异步请求循环。`cli/lanes.rs` 管�
 │   ├── main.rs                     程序入口
 │   ├── cli/
 │   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由
-│   │   ├── lanes.rs                同浏览器命名任务和并发上限
 │   │   ├── remote.rs               注册表、配对、服务与请求转发
 │   │   ├── remote/discovery.rs     mDNS 发现和设备标识
 │   │   └── remote/tunnel.rs        OpenSSH 线路选择、健康检查与重连

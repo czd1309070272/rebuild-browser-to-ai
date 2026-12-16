@@ -93,7 +93,7 @@ wait-for and fill take --testid X | --css X | --text X | --role X [--kind K] [--
   aib click --text Save        aib type \"me@example.com\" --role textbox --text Email --submit
   aib fill --fields '[{\"target\":{\"text\":\"Email\"},\"value\":\"me@example.com\"}]'
 
-Options: --lane NAME (open first, max 3 named lanes share a browser; stop --lane NAME to release), --session NAME (or AIB_SESSION; each session has its own browser), --budget N (characters per page of output), --remote NAME.
+Options: --session NAME (or AIB_SESSION; each session has its own browser), --budget N (characters per page of output), --remote NAME.
 The browser stays open between commands and closes after 30 minutes without one (AIB_DAEMON_IDLE=<seconds>).
 Also: aib <url> [--json] (one-shot), aib mcp (MCP server), aib login [url], aib clear [site] [--yes].
 ";
@@ -136,7 +136,7 @@ pub fn command_help(cmd: &str) -> Option<String> {
     if is_dev_command(cmd) {
         out.push_str("\nDevelopment-mode command: start the session with AIB_DEV=1 (aib stop first if it is already running without it).\n");
     }
-    out.push_str("\nPage commands: --lane NAME (shared browser). Options: --session NAME (or AIB_SESSION), --budget N (characters per page of output).\n`aib help` lists all commands.\n");
+    out.push_str("\nOptions for every command: --session NAME (or AIB_SESSION), --budget N (characters per page of output).\n`aib help` lists all commands.\n");
     Some(out)
 }
 
@@ -327,11 +327,8 @@ pub fn parse(cmd: &str, args: &[String]) -> Result<Parsed> {
             continue;
         }
         let key = a.trim_start_matches('-');
-        if matches!(key, "session" | "budget" | "remote" | "lane") {
+        if matches!(key, "session" | "budget" | "remote") {
             let v = it.next().ok_or_else(|| anyhow!("--{key} needs a value"))?;
-            if key == "lane" && (p.val.contains_key(key) || v.starts_with("--")) {
-                bail!("provide --lane exactly once with a name");
-            }
             p.val.insert(key.to_string(), v.clone());
             continue;
         }
@@ -341,7 +338,7 @@ pub fn parse(cmd: &str, args: &[String]) -> Result<Parsed> {
             if target {
                 known.extend(TARGET.iter().map(|o| o.flag));
             }
-            known.extend(["session", "budget", "remote", "lane"]);
+            known.extend(["session", "budget", "remote"]);
             bail!("{cmd}: unknown option --{key} (it takes: {})", known.iter().map(|k| format!("--{k}")).collect::<Vec<_>>().join(" "));
         };
         match opt.kind {
