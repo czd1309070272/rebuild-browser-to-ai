@@ -55,6 +55,28 @@ r = text(t.tool("click", id=lid))
 check("navigation returns the whole new page", "[changed:" not in r and "page2" in r.lower() or "[page 1/" in r, r[:300])
 t.close()
 
+u = S()
+page = text(u.tool("open", url=base + "/actiondiff.html"))
+def control(reply, label):
+    return int(re.search(r"\[(\d+) [^\]]*" + label, reply)[1])
+page = text(u.tool("click", id=control(page, "Open menu"), after_read=True))
+check("same response contains unchanged context and new controls", "Row 30" in page and
+      "Menu item alpha" in page and "[changed:" not in page and base in page)
+page = text(u.tool("click", id=control(page, "Reverse rows"), after_read=True))
+check("use returned ids without a second read", page.index("Row 60") < page.index("Row 1:"))
+page = text(u.tool("click", id=control(page, "Next page"), after_read=True))
+check("navigation preserves warning and drops old controls", "previous page" in page
+      and "page2.html" in page and "Open menu" not in page)
+page = text(u.tool("open", url=base + "/actiondiff.html?readback"))
+first = control(page, "Account")
+page = text(u.tool("type", id=first, text="field-only", after_read=True))
+check("large form reads live field value", 'value="field-only"' in page and "not read again" not in page)
+page = text(u.tool("click", id=control(page, "Replace field"), after_read=True))
+check("observe asynchronous replacement", "Replacement" in page and "field-only" not in page, page[:600])
+page = text(u.tool("type", id=control(page, "Replacement"), text="new-field", after_read=True))
+check("next action uses the current control", 'value="new-field"' in page)
+u.close()
+
 o = S(AIB_ACTION_DIFF="off")
 page = text(o.tool("open", url=base + "/actiondiff.html"))
 mid = int(re.search(r"\[(\d+) [^\]]*Open menu", page).group(1))

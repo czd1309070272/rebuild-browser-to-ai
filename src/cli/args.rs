@@ -40,7 +40,8 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib plugin help                 local plugin lifecycle and verification
 
   aib open <url>                  open a page
-  aib read [--page N] [--section N]
+  aib read [--page N] [--section N] [--fresh]
+  --after-read on click/click-at/type/press/select/fill/upload returns a fresh page with the action.
   aib find <text>                 only the lines of the page that contain it
   aib outline                     the page's headings, numbered
   aib expand <region>             show a collapsed region
@@ -129,7 +130,10 @@ pub fn command_help(cmd: &str) -> Option<String> {
     if out.is_empty() {
         return None;
     }
-    let (_, target) = opts(cmd);
+    let (spec, target) = opts(cmd);
+    if spec.iter().any(|o| o.flag == "after-read") {
+        out.push_str("\n--after-read returns the fresh page in the action reply (same budget as read).\n");
+    }
     if target {
         out.push_str("\nWith AIB_DEV=1 the element can be named instead of numbered: --testid X | --css X | --text X | --role X [--kind K] [--nth N] [--within CSS]\n  e.g. aib click --text Save\n");
     }
@@ -182,10 +186,13 @@ static TARGET: &[Opt] = &[
 
 /// The options of a command, and whether it also takes the element-naming ones.
 fn opts(cmd: &str) -> (&'static [Opt], bool) {
-    static READ: &[Opt] = &[o("page", "page", Int), o("section", "section", Int)];
+    const AFTER: Opt = o("after-read", "after_read", On);
+    static ACTION: &[Opt] = &[AFTER];
+    static READ: &[Opt] = &[o("fresh", "fresh", On), o("page", "page", Int), o("section", "section", Int)];
     static EXPAND: &[Opt] = &[o("page", "page", Int)];
-    static CLICK_AT: &[Opt] = &[o("id", "id", Int)];
-    static TYPE: &[Opt] = &[o("submit", "submit", On)];
+    static ID: &[Opt] = &[o("id", "id", Int)];
+    static ACTION_ID: &[Opt] = &[o("id", "id", Int), AFTER];
+    static TYPE: &[Opt] = &[o("submit", "submit", On), AFTER];
     static SCREENSHOT: &[Opt] = &[o("grid", "grid", On), o("no-marks", "marks", Off)];
     static REMOTE: &[Opt] = &[o("json", "json", On)];
     static STOP: &[Opt] = &[o("all", "all", On)];
@@ -276,16 +283,17 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("hidden", "hidden", On),
         o("regen-token", "regen-token", On),
     ];
-    static FILL: &[Opt] = &[o("fields", "", Str)]; // a JSON list, read by hand
+    static FILL: &[Opt] = &[o("fields", "", Str), AFTER]; // a JSON list, read by hand
     static REMEMBER: &[Opt] = &[o("id", "id", Int), o("note", "note", Str)];
     match cmd {
         "read" => (READ, false),
         "expand" | "extract" => (EXPAND, false),
         "remember" => (REMEMBER, false),
-        "click-at" => (CLICK_AT, false),
-        "press" | "scroll" => (CLICK_AT, false), // --id N
+        "click-at" | "press" => (ACTION_ID, false),
+        "scroll" => (ID, false), // --id N
         "type" => (TYPE, true),
-        "click" | "select" | "upload" | "inspect" => (NONE, true),
+        "click" | "select" | "upload" => (ACTION, true),
+        "inspect" => (NONE, true),
         "screenshot" => (SCREENSHOT, false),
         "remote" => (REMOTE, false),
         "stop" => (STOP, false),
@@ -673,6 +681,9 @@ mod tests {
 
     #[test]
     fn commands_become_tool_calls() {
+        assert_eq!(b("type", &["4", "abc", "--after-read"]), ("type", json!({"id": 4, "text": "abc", "after_read": true})));
+        assert_eq!(b("read", &["--fresh"]), ("read", json!({"fresh": true})));
+        assert!(parse("scroll", &["--after-read".into()]).is_err());
         assert_eq!(b("click", &["7"]), ("click", json!({"id": 7})));
         assert_eq!(b("open", &["https://x.test/", "--budget", "3000"]), ("open", json!({"url": "https://x.test/", "budget": 3000})));
         assert_eq!(b("type", &["4", "hello world", "--submit"]), ("type", json!({"id": 4, "text": "hello world", "submit": true})));

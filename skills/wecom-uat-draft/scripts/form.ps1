@@ -11,24 +11,37 @@ function Invoke-Aib {
     $result
 }
 function Invoke-View {Invoke-Aib --session $c.session @args}
-function Read-Form {
-    $lines=Invoke-View read --budget 24000
-    if($lines -notcontains $url -or $lines -match 'LOGIN FORM|人机验证|验证码'){throw 'page changed or human review required'}
-    $lines
+# One response per action, scoped to this execution. Never replay an action to refresh.
+$view=@{lines=$null}
+function Set-FormView($lines) {
+    $view.lines=$null
+    if($lines -notcontains $url -or $lines -match 'LOGIN FORM|HUMAN VERIFICATION|人机验证|验证码|fill: \d+ of \d+ fields failed'){
+        throw 'page changed, action failed or human review required'
+    }
+    $view.lines=$lines
 }
-function Get-Control($pattern){
+function Read-Form {
+    $view.lines=$null
+    Set-FormView (Invoke-View read --fresh --budget 24000)
+    $view.lines
+}
+function Invoke-FormAction {
+    $view.lines=$null
+    Set-FormView (Invoke-View @args --after-read --budget 24000)
+}
+function Get-Control($pattern,[int]$count=1,[int]$index=0){
     for($j=0;$j -lt 5;$j++){
-        $page=(Read-Form) -join ' '
-        $hits=[regex]::Matches($page,$pattern)
-        if($hits.Count -eq 1){return $hits[0].Groups[1].Value}
-        if($hits.Count -gt 1){throw "ambiguous control $pattern"}
-        Start-Sleep -Milliseconds 200
+        if(!$view.lines -or $j -gt 0){Read-Form | Out-Null}
+        $hits=[regex]::Matches(($view.lines -join ' '),$pattern)
+        if($hits.Count -eq $count){return $hits[$index].Groups[1].Value}
+        if($hits.Count -gt $count){throw "ambiguous control $pattern"}
+        if($j -lt 4){Start-Sleep -Milliseconds 200}
     }
     throw "missing control $pattern"
 }
 function Select-Control($pattern){
     $id=Get-Control $pattern
-    Invoke-View click $id | Out-Null
+    Invoke-FormAction click $id
 }
 function Show-Time($stage){Write-Output "$stage $($timer.ElapsedMilliseconds) ms cumulative"}
 if(!((Invoke-Aib status) -match ('^'+[regex]::Escape($c.session)+': running \(pid \d+, at '+[regex]::Escape($url)+'(?=,|\))'))){throw 'expected open UAT draft'}
@@ -36,11 +49,13 @@ $pkg=@(Invoke-View plugin list | ConvertFrom-Json | ForEach-Object {$_} | Where-
 if($pkg.Count -ne 1 -or $pkg[0].digest -ne $c.digest){throw 'unexpected plugin'}
 if([datetime]$c.sendAt -le (Get-Date)){throw 'choose a future test time'}
 $timer=[Diagnostics.Stopwatch]::StartNew()
-Invoke-View open $url | Out-Null
+Set-FormView (Invoke-View open $url --budget 24000)
 $target=Get-Control '\[(\d+) input text placeholder="请选择员工"\]'
 Show-Time reload
-Invoke-View type $target $c.filter | Out-Null
+Invoke-FormAction type $target $c.filter
 Start-Sleep -Milliseconds 550
+Read-Form | Out-Null
+$target=Get-Control '\[(\d+) input text placeholder="请选择员工"'
 $key='skill'+[DateTime]::UtcNow.Ticks
 $file=Join-Path $env:AIB_HOME "$key.txt"
 try{
@@ -50,27 +65,27 @@ try{
     if(!$p.preview -or $p.digest -ne $c.digest -or $p.matched -ne $c.employees.Count -or $p.selected -ne 0 -or $p.skipped.Count){throw 'employee preview mismatch'}
     Invoke-Aib plugin grant batch-select --preview-id $p.task --task-id $key | Out-Null
     $sw=[Diagnostics.Stopwatch]::StartNew()
+    $view.lines=$null
     $r=Invoke-Aib @cmd --apply --task-id $key | ConvertFrom-Json
     if($r.added -ne $p.matched -or $r.rowsDigest -ne $p.rowsDigest -or $r.task -ne $key){throw 'wrong receipt'}
     Write-Output "batch-select $key added=$($r.added) apply=$($sw.ElapsedMilliseconds) ms"
 }finally{Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue}
-Invoke-View press Escape | Out-Null
+Invoke-FormAction press Escape
 Show-Time employees
 $title=Get-Control '\[(\d+) input text placeholder="请输入，群发名字仅内部可见"'
 $body=Get-Control '\[(\d+) textarea placeholder="请输入内容"'
-Invoke-View fill "$title=$($c.title)" "$body=$($c.body)" | Out-Null
+Invoke-FormAction fill "$title=$($c.title)" "$body=$($c.body)"
 Select-Control '\[(\d+) toggle radio: 定时发送\]'
-$dates=[regex]::Matches(((Read-Form) -join ' '),'\[(\d+) input text placeholder="选择日期时间"')
-if($dates.Count -ne 2){throw 'ambiguous date inputs'}
-Invoke-View type $dates[0].Groups[1].Value $c.sendAt | Out-Null
-Invoke-View press Tab | Out-Null
-Invoke-View type $dates[1].Groups[1].Value $c.endAt | Out-Null
-Invoke-View press Tab | Out-Null
+$datePattern='\[(\d+) input text placeholder="选择日期时间"'
+Invoke-FormAction type (Get-Control $datePattern 2 0) $c.sendAt
+Invoke-FormAction press Tab
+Invoke-FormAction type (Get-Control $datePattern 2 1) $c.endAt
+Invoke-FormAction press Tab
 Show-Time timing
 Select-Control '\[(\d+) toggle radio: 指定客户\]'
 Select-Control '\[(\d+) input text placeholder="请选择" readonly\]'
 Select-Control ('\[(\d+) click: '+[regex]::Escape($c.tag)+'\]')
-Invoke-View press Escape | Out-Null
+Invoke-FormAction press Escape
 Select-Control '\[(\d+) input text placeholder="开始日期"'
 foreach($date in $c.start,$c.end){
     $d=[datetime]$date

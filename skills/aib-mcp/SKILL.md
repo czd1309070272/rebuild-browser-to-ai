@@ -46,7 +46,9 @@ aib 把网页变成紧凑的文本，每个可操作的元素带编号 `[12 butt
 
 ## 三、操作之后的回复
 
-`click`、`type`、`select`、`fill`、`upload` 之后，如果地址没变，只返回**变化的行**，表头像：
+连续操作优先复用上一条回复。需要同时查找未变化的控件时，给 click、click_at、type、press、select、fill、upload 加 `after_read: true`，从操作后的新快照定位下一步，勿丢弃结果再机械地 read。检查网址、失败提示、字段值和目标唯一性。只返回预算内的第一页，必要时查分页或折叠区。等待异步结果后、有人操作过或提交前，调用 `read` 并传入 `fresh: true` 重新核对。缺项时只重读，不自动重放动作。
+
+默认情况下，`click`、`type`、`select`、`fill`、`upload` 之后，如果地址没变，只返回**变化的行**，表头像：
 
 `[changed: 9 new or different lines of 120, 3 gone; other lines and their ids as before]`
 

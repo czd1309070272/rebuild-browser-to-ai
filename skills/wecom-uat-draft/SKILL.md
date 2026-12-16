@@ -5,6 +5,8 @@ description: 使用正式安装的 AIB及 batch-select 插件重填壳牌企微 
 
 # 企微 UAT 草稿演练
 
+执行端需要支持 `--after-read` 和 `read --fresh`。每次操作都从返回的新页面定位控件，异步筛选后、缺项重查和最终核验单独强制回读。
+
 从本技能目录运行。需要本机 Python 3、SSH 已配置信任的 Windows 测试机、已登录且停在新建客户群发的AIB 会话（可见或无头）。默认使用远端 `%USERPROFILE%\.aib\bin\aib.exe`，旧配置请移除 `home`。仅使用用户提供的本地 JSON 配置，不将名单或连接配置写入仓库。
 
 1. 运行 `python -B scripts/run.py "<配置文件>"` 检查参数，默认不操作页面。

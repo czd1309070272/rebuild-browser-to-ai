@@ -161,6 +161,12 @@ aib login https://example.com/
 
 如果另一个 aib 进程已占用这个配置目录，会改用临时目录，并在回复里说明。`aib clear <site>` 清除一个站点，`aib clear` 清空整个配置目录。
 
+## 操作后回读
+
+连续填表时，用 `aib type 12 示例 --after-read` 在一次请求中执行操作、等待页面稳定、重新取快照并返回第 1 页。下一步从这份回复定位控件。适用于 `click`、`click-at`、`type`、`press`、`select`、`fill` 和 `upload`。MCP 对应 `after_read: true`。不加参数沿用原差异输出。
+
+回复仍受 `--budget`、分页和折叠限制。目标没出现时先检查是否折叠或分页。等待异步结果、人工接管后或提交前用 `aib read --fresh`（MCP 的 `fresh: true`）强制取新快照。校验结果不明时不要重放上一步。远程使用时需同时更新客户端、服务端和会话进程。
+
 ## 截图加速
 
 Windows MSVC 版在有窗口且有可用硬件显卡时优先用 Windows Graphics Capture（WGC）截取网页视口。无头模式、无可用硬件的云电脑、窗口最小化、视口模拟或捕获失败时自动走 CDP。元素截图和视觉对比仍走 CDP。首次启动捕获有开销，连续截图可复用会话。

@@ -383,6 +383,10 @@ fn string_arg(args: &Value, k: &str) -> Result<String> {
     args[k].as_str().map(str::to_owned).ok_or_else(|| anyhow!("missing string `{k}`"))
 }
 
+fn returns_action_page(name: &str) -> bool {
+    matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
+}
+
 async fn call(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
     if name == "steps" {
         return steps::run(session, args).await;
@@ -487,13 +491,15 @@ sign-ins and cookies from it are not kept",
     let mut toggle_tag = None;
     // what was on the page before an action, to point out controls it made appear (dropdown
     // options, suggestions, dialogs) when they land outside the part of the page shown
-    let before: Option<(String, std::collections::HashSet<i64>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
+    let action = returns_action_page(name);
+    let after_read = action && args["after_read"] == true;
+    let before: Option<(String, std::collections::HashSet<i64>)> = action
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.elements.iter().map(|e| e.backend_node_id).collect())))
         .flatten();
 
     // the lines of the page as it was before an action: afterwards only what changed is returned
     // when the page stayed the same (a click that opens a menu does not need the whole page again)
-    let before_lines: Option<(String, Vec<String>)> = matches!(name, "click" | "click_at" | "type" | "press" | "select" | "fill" | "upload")
+    let before_lines: Option<(String, Vec<String>)> = (action && !after_read)
         .then(|| s.last.as_ref().map(|p| (p.url.clone(), p.lines.clone())))
         .flatten();
     // what the collapsed regions held, to say when an action changed one of them
@@ -734,7 +740,11 @@ Sign-ins on {host} are gone; reload or open the site to continue."
         .flatten();
     // every call looks at the page as it is now (ids stay stable), expand included; a call that
     // only looks reuses the last look when the page has not changed since
-    if matches!(name, "read" | "find" | "outline" | "expand") {
+    if after_read || (name == "read" && args["fresh"] == true) {
+        // Replace the normal post-action snapshot, never take a second one.
+        // Even field-only changes on very large pages must be observed.
+        s.snapshot().await?;
+    } else if matches!(name, "read" | "find" | "outline" | "expand") {
         s.snapshot_if_changed().await?;
     } else if matches!(name, "click" | "type" | "select" | "fill" | "upload" | "press") {
         if let Some(nodes) = s.snapshot_after_action().await? {
@@ -921,7 +931,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
             }
         }
     }
-    if let Some((u, _)) = &before_lines {
+    if let Some((u, _)) = &before {
         if !same_path(u, &page.url) && page.challenge.is_none() {
             out = format!("(this action moved to another page: ids of the previous page do not apply here, use the ones below)\n{out}");
         }

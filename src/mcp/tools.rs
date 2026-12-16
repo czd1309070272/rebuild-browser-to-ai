@@ -99,6 +99,16 @@ pub(super) fn tools() -> Value {
             })
             .cloned()
             .map(|mut t| {
+                let name = t["name"].as_str().unwrap_or("");
+                if super::returns_action_page(name) {
+                    t["inputSchema"]["properties"]["after_read"] = json!({
+                        "type":"boolean", "description":"Return a fresh read-style page instead of a diff in this same response. Reuse it for the next action. Pagination still applies."
+                    });
+                } else if name == "read" {
+                    t["inputSchema"]["properties"]["fresh"] = json!({
+                        "type":"boolean", "description":"Force a new snapshot for critical checks, bypassing unchanged-page reuse."
+                    });
+                }
                 if dev {
                     add_target(&mut t);
                 }

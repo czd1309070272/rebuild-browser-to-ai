@@ -14,5 +14,13 @@ for (var i = 1; i <= 60; i++) {
   p.textContent = 'Row ' + i + ': a fairly long description of catalogue entry number ' + i + ' with some filler words.';
   d.appendChild(p);
 }
+if (location.search === '?readback') {
+  d.innerHTML = '<input aria-label="Account"><button id="replace">Replace field</button>' +
+    '<div hidden>' + '<i></i>'.repeat(21000) + '</div>';
+  document.getElementById('replace').onclick = () => {
+    document.querySelector('input').remove();
+    setTimeout(() => d.insertAdjacentHTML('afterbegin', '<input aria-label="Replacement">'), 80);
+  };
+}
 </script>
 </body></html>

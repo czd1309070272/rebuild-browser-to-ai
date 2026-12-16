@@ -228,6 +228,11 @@ try:
     # id 1 is the layout table (tables are now tagged for `extract`); id 2 is the first field
     code, out = aib("--remote", "pc2", "type", "2", "hello remote", "--session", "rt")
     check("type on the other computer", 'value="hello remote"' in out, out)
+    code, out = aib("--remote", "pc2", "type", "2", "updated", "--session", "rt", "--after-read")
+    check("action returns fresh fields and unchanged controls over remote",
+          code == 0 and 'value="updated"' in out and "Birthday" in out and base in out and "[changed:" not in out, out)
+    code, out = aib("--remote", "pc2", "read", "--fresh", "--session", "rt")
+    check("critical readback still available", code == 0 and 'value="updated"' in out, out)
     code, out = aib("--remote", "pc2", "status")
     check("remote status lists its sessions", "rt: running" in out, out)
     code, out = aib("status", env=dict(env_cli, AIB_REMOTE="pc2"))
