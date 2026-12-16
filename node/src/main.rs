@@ -8,11 +8,12 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-const CAPS: [Action; 5] = [
+const CAPS: [Action; 6] = [
     Action::Health,
     Action::Open,
     Action::Read,
     Action::Screenshot,
+    Action::Draft,
     Action::Close,
 ];
 const MAX_FRAME: u64 = 4096;
@@ -51,9 +52,18 @@ impl Worker {
             return Err(Fault::Busy);
         }
         let action = r.action;
+        let draft = r.draft.clone();
+        let deadline = r.deadline_ms.min(g.expires_ms);
         self.seen.insert(r.id.clone(), r);
         match action {
             Action::Health => Ok(serde_json::to_string(&CAPS).unwrap()),
+            Action::Draft => self
+                .page
+                .as_ref()
+                .ok_or(Fault::Busy)?
+                .draft(draft.as_ref().ok_or(Fault::Invalid)?, deadline)
+                .await
+                .map_err(|_| Fault::Browser),
             Action::Open => {
                 if self.page.is_some() {
                     return Err(Fault::Busy);

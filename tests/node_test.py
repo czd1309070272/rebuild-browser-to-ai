@@ -23,7 +23,7 @@ def exercise(proc):
         assert reply["id"] == ("" if reply["result"] == {"Err":"invalid"} else ident)
         return reply["result"]
 
-    assert set(json.loads(call("health", "h")["Ok"])) == {"health","open","read","screenshot","close"}
+    assert set(json.loads(call("health", "h")["Ok"])) == {"health","open","read","screenshot","close","draft"}
     assert call("open", "wrong", site="other") == {"Err":"denied"}
     assert call("open", "expired", deadline_ms=1) == {"Err":"expired"}
     assert call("open", "url", url="https://example.invalid") == {"Err":"invalid"}

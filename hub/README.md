@@ -46,3 +46,7 @@ python hub/tests/routing.py target-dev/release/aib.exe
 ```
 
 本机和双机局域网试点通过。实际节点的打开、重复请求、冲突请求、读取和 PNG 共 2.13 秒，单次样本不代表稳定吞吐量。网关重连后读取原节点成功。模拟派发后断线验证 unknown 与重复查询，撤销后不可读。另经现有 SSH 回环转发试验了外部传输，未对公网发布服务。独立公网 HTTPS/WSS 验收留待提供入口。
+
+## H5 · 模拟填表
+
+授权时明确勾选填表才能使用 draft。默认 grant 只允许原有浏览动作。grant_draft 包含离线写入能力。操作格式、用时和限制见 [H5 验收](../docs/hub-h5.md)。统一入口为 `python tests/run_all.py target-dev/release/aib.exe hub_acceptance hub_routing`。

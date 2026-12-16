@@ -139,3 +139,4 @@ if __name__=="__main__":
     with service(str(Path(sys.argv[1]).resolve())) as args:
         verify(*args)
         if len(sys.argv)>2:real(*args,str(Path(sys.argv[2]).resolve()))
+    print("ALL PASS")

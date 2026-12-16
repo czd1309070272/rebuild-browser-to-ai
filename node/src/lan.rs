@@ -214,6 +214,7 @@ mod tests {
             id: "test".into(),
             target: local().target,
             action: Action::Open,
+            draft: None,
             site: "fixture".into(),
             version: VERSION,
             deadline_ms: 1000,

@@ -172,7 +172,7 @@ pub async fn exchange(
         Ok::<_, anyhow::Error>(tls)
     })
     .await??;
-    timeout(Duration::from_secs(65), async {
+    timeout(Duration::from_secs(95), async {
         send(&mut tls, message).await?;
         receive(&mut tls, 8 * 1024 * 1024).await
     })

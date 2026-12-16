@@ -152,6 +152,8 @@ struct Job {
     id: String,
     device: String,
     action: Action,
+    #[serde(default)]
+    draft: Option<aib_protocol::Draft>,
     deadline_ms: u64,
 }
 async fn dispatch(
@@ -168,10 +170,28 @@ async fn dispatch(
     );
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     ensure!(now < job.deadline_ms && job.deadline_ms <= now + 120000);
+    let draft = if job.action == Action::Draft {
+        let mut d = job.draft.ok_or_else(|| anyhow::anyhow!("draft required"))?;
+        d.employees = crate::plugin::fixture_plan(&d)?;
+        Some(d)
+    } else {
+        ensure!(job.draft.is_none());
+        None
+    };
     if job.device == me.id() {
         ensure!(root().join("share-host").exists());
         match job.action {
             Action::Health => Ok("ready".into()),
+            Action::Draft => {
+                local
+                    .as_ref()
+                    .ok_or_else(|| anyhow::anyhow!("no page"))?
+                    .draft(
+                        draft.as_ref().ok_or_else(|| anyhow::anyhow!("draft"))?,
+                        job.deadline_ms,
+                    )
+                    .await
+            }
             Action::Open => {
                 ensure!(local.is_none());
                 *local = Some(fixture::Fixture::open().await?);
@@ -202,7 +222,7 @@ async fn dispatch(
         let row = get(&job.device)?;
         ensure!(row.shared && !row.paused);
         let id = aib_link::fingerprint(&format!("{}/{}/{}", m.space, job.actor, job.id));
-        request_id(me, &row, job.action, id, job.deadline_ms).await
+        request_id(me, &row, job.action, draft, id, job.deadline_ms).await
     }
 }
 async fn connected(m: &Membership, local: &mut Option<fixture::Fixture>) -> Result<()> {
@@ -220,7 +240,7 @@ async fn connected(m: &Membership, local: &mut Option<fixture::Fixture>) -> Resu
     loop {
         tokio::select! {
             _=interval.tick()=>{
-                ensure!(load()?.token==m.token&&last.elapsed().as_secs()<30);
+                ensure!(load()?.token==m.token&&last.elapsed().as_secs()<100);
                 if !root().join("share-host").exists()||used.elapsed()>Duration::from_secs(600){
                     if let Some(page)=local.take(){page.close().await}
                 }
@@ -236,7 +256,21 @@ async fn connected(m: &Membership, local: &mut Option<fixture::Fixture>) -> Resu
                 let job:Job=serde_json::from_str(data)?;
                 let id=job.id.clone();
                 if job.device==me.id(){used=tokio::time::Instant::now()}
-                let response=match dispatch(&me,m,local,job).await{
+                let job_result={
+                    let operation=dispatch(&me,m,local,job);
+                    tokio::pin!(operation);
+                    loop{
+                        tokio::select!{
+                            result=&mut operation=>break result,
+                            _=sleep(Duration::from_secs(5))=>{
+                                ensure!(load()?.token==m.token && root().join("watch.enabled").exists());
+                                timeout(Duration::from_secs(5),ws.send(Frame::Text("busy".into()))).await??;
+                                fs::write(status(),b"busy")?;
+                            }
+                        }
+                    }
+                };
+                let response=match job_result{
                     Ok(value)=>json!({"id":id,"ok":true,"data":value}),
                     Err(_)=>json!({"id":id,"data":"execution could not be confirmed"})
                 };
@@ -252,11 +286,27 @@ pub(crate) async fn agent(args: &[String]) -> Result<()> {
     let token = std::env::var("AIB_HUB_TOKEN")?;
     ensure!(valid_pin(&token), "invalid agent credential");
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(35))
+        .timeout(Duration::from_secs(105))
         .redirect(reqwest::redirect::Policy::none())
         .build()?;
     let request = match args {
         [list] if list == "list" => client.get(format!("{base}/api/overview")),
+        [action, device, id]
+            if action == "draft" && valid_pin(device) && aib_protocol::valid_id(id) =>
+        {
+            use std::io::Read;
+            let bytes = std::io::stdin()
+                .take(4097)
+                .bytes()
+                .collect::<std::io::Result<Vec<_>>>()?;
+            ensure!(bytes.len() <= 4096, "oversized draft");
+            let draft: aib_protocol::Draft = serde_json::from_slice(&bytes)
+                .map_err(|_| anyhow::anyhow!("invalid draft JSON"))?;
+            ensure!(draft.valid(), "invalid draft");
+            client
+                .post(format!("{base}/api/execute"))
+                .json(&json!({"device":device,"action":action,"id":id,"draft":draft}))
+        }
         [action, device, id] if valid_pin(device) && aib_protocol::valid_id(id) => client
             .post(format!("{base}/api/execute"))
             .json(&json!({"device":device,"action":action,"id":id})),

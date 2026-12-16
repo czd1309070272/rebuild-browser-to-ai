@@ -1,6 +1,6 @@
 # AIB 当前架构与维护索引
 
-[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md) · [网关与节点](hub-h2.md) · [Hub 管理台](../hub/README.md)
+[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md) · [网关与节点](hub-h2.md) · [Hub 管理台](../hub/README.md) · [隔离表单](hub-h5.md)
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 Cargo 工作区构建 `aib` 和 [轻量节点](hub-h1.md)，共用 Cargo.lock。桌面启动器 launcher/ 保持独立工作区。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
@@ -53,7 +53,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ├── src/gateway_hub.rs              一次性注册、共享清单、出站心跳和受限操作转发
 ├── protocol/                       Hub 消息与授权检查
 ├── runtime/Cargo.toml              共享运行库，入口 src/runtime.rs
-├── node/                           管道、局域网服务与内置页面
+├── node/                           管道、局域网服务、固定离线表单与执行端限速
 ├── link/                           设备身份、TLS、mDNS、帧传输
 ├── src/gateway*.rs                 网关注册表、节点动作与后台地址更新
 ├── .cargo/config.toml              默认构建并行度
@@ -121,7 +121,7 @@ python tests/run_all.py target-dev/release/aib.exe
 cargo build --locked --release -j 2 --manifest-path launcher/Cargo.toml --target-dir target-dev
 ```
 
-- 以 [run_all.py](../tests/run_all.py) 中的 `SUITES` 为准。测试使用回环 HTTP 服务，远端套件也在本机模拟。新增用例需确认脚本和依赖夹具可由 Git 检出，`tests/*` 默认忽略。
+- 常规测试见 [run_all.py](../tests/run_all.py) 中的 `SUITES`。独立 Hub 测试由 `HUB_SUITES` 登记，显式运行 hub_acceptance 和 hub_routing。测试使用回环 HTTP 服务，远端套件也在本机模拟。新增用例需确认脚本和依赖夹具可由 Git 检出，`tests/*` 默认忽略。
 - 运行器隔离 `AIB_HOME`、临时浏览器配置和证据目录，移除继承的 `AIB_REMOTE`，退出时关闭测试服务、停止测试会话并清理临时目录。启动器构建只证明能编译，窗口交互需单独验证。
 - 旧版 `tests/_evidence/` 和 `tests/__pycache__/` 是生成物。`tests/golden/`、本地探针、基准和未跟踪页面可能仍有用途。先用 `git status --ignored --short` 核对，避免按忽略列表批量删除。构建目录可能含正在使用的可执行文件或安装备份。
 - [CI](../.github/workflows/ci.yml) 在推送 main 或创建、更新拉取请求时，用标准 release 目录运行主程序测试、构建和浏览器回归，另行构建启动器。

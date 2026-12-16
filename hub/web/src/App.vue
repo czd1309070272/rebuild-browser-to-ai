@@ -3,14 +3,15 @@ import { ref, computed, onUnmounted } from 'vue'
 import {ElButton, ElDialog, ElInput, ElSelect, ElOption, ElMessage, ElMessageBox} from 'element-plus'
 type Gateway={id:string,label:string,online:boolean,seen:string|null}
 type Device={id:string,label:string,online:boolean,gateway:string}
-type Grant={actor:string,device:string,expires:string}
+type Grant={actor:string,device:string,expires:string,draft:boolean}
+const draft=ref(false)
 type Overview={space:string,role:string,gateways:Gateway[],devices:Device[],agents:string[],grants:Grant[],events:{created:string,actor:string,action:string,target:string}[]}
 const token=ref(''), snapshot=ref<Overview>(), filter=ref(''), section=ref('设备'), actor=ref(''), device=ref(''), secret=ref(''), title=ref(''), selected=ref(''), busy=ref(false)
 const groups=computed(()=>snapshot.value?.gateways.filter(g=>!selected.value||selected.value===g.id)||[])
 const rows=computed(()=>snapshot.value?.devices.filter(d=>(!selected.value||d.gateway===selected.value)&&(d.label+' '+d.id).toLowerCase().includes(filter.value.toLowerCase()))||[])
 const active=computed(()=>snapshot.value?.devices.filter(d=>d.online).length||0)
 const time=(s:string|null)=>s?new Date(s).toLocaleString('zh-CN',{hour12:false}):'尚未连接'
-const labels:Record<string,string>={invite:'签发注册码',agent:'创建 Agent',grant:'授予访问',revoke:'撤销访问',register:'网关接入',disconnect:'注销网关'}
+const labels:Record<string,string>={invite:'签发注册码',agent:'创建 Agent',grant:'授予访问',grant_draft:'授权模拟填表',revoke:'撤销访问',register:'网关接入',disconnect:'注销网关'}
 let timer:number|undefined, epoch=0
 function logout(){
   epoch++; clearInterval(timer);timer=undefined;snapshot.value=undefined;token.value='';title.value='';secret.value='';selected.value='';section.value='设备';actor.value='';device.value='';filter.value=''
@@ -43,7 +44,7 @@ async function manage(op:string,who='',target=''){
   }catch(e){ElMessage.error((e as Error).message)}
   finally{busy.value=false}
 }
-function dialog(label:string,id=''){actor.value='';device.value=id;secret.value='';title.value=label}
+function dialog(label:string,id=''){draft.value=false;actor.value='';device.value=id;secret.value='';title.value=label}
 </script>
 
 <template>
@@ -84,16 +85,16 @@ function dialog(label:string,id=''){actor.value='';device.value=id;secret.value=
     <section v-if="snapshot.role==='agent'"><div v-for="d in rows" :key="d.id" class="row"><strong>{{d.label}}</strong><code>{{d.id}}</code><span>{{d.online?'在线':'不可达'}}</span></div><p v-if="!rows.length">暂无获授权的设备</p></section>
   </template>
   <section v-else-if="section==='授权'"><div class="heading">当前授权 · {{snapshot.grants.length}}</div>
-    <div v-for="g in snapshot.grants" :key="g.actor+g.device" class="row"><strong>{{g.actor}}</strong><span>{{snapshot.devices.find(d=>d.id===g.device)?.label}}</span><span>{{time(g.expires)}} 到期</span><el-button link type="danger" @click="manage('revoke',g.actor,g.device)">撤销</el-button></div>
+    <div v-for="g in snapshot.grants" :key="g.actor+g.device" class="row"><strong>{{g.actor}}</strong><span>{{snapshot.devices.find(d=>d.id===g.device)?.label}}</span><span>{{g.draft?'含模拟填表':'浏览测试页'}}</span><span>{{time(g.expires)}} 到期</span><el-button link type="danger" @click="manage('revoke',g.actor,g.device)">撤销</el-button></div>
     <p v-if="!snapshot.grants.length">从设备列表选择一台设备，为 Agent 授权。</p>
   </section>
   <section v-else><div class="heading">最近 50 条记录</div><div v-for="(e,i) in snapshot.events" :key="i" class="row"><span>{{time(e.created)}}</span><strong>{{e.actor}}</strong><span>{{labels[e.action]||e.action}}</span><code>{{e.target}}</code></div></section>
 </main>
 <el-dialog :model-value="!!title" :title="title" width="460px" @close="title='';secret=''">
   <template v-if="secret"><p>仅显示一次，请妥善保存。</p><code class="secret">{{secret}}</code></template>
-  <template v-else-if="device"><p>仅允许在此设备访问内置测试页面。</p><el-select v-model="actor" placeholder="选择 Agent"><el-option v-for="a in snapshot.agents" :key="a" :label="a" :value="a"/></el-select></template>
+  <template v-else-if="device"><p>仅允许在此设备访问内置测试页面。</p><el-select v-model="actor" placeholder="选择 Agent"><el-option v-for="a in snapshot.agents" :key="a" :label="a" :value="a"/></el-select><p><label><input type="checkbox" v-model="draft"> 允许填写离线表单及模拟员工选择（最多 263 人）</label></p></template>
   <el-input v-else v-model="actor" placeholder="Agent 名称（英文、数字、横线、下划线）"/>
-  <template #footer><el-button @click="title='';secret=''">关闭</el-button><el-button v-if="!secret" :disabled="!actor" :loading="busy" type="primary" @click="manage(device?'grant':'agent',actor,device)">确认</el-button></template>
+  <template #footer><el-button @click="title='';secret=''">关闭</el-button><el-button v-if="!secret" :disabled="!actor" :loading="busy" type="primary" @click="manage(device?(draft?'grant_draft':'grant'):'agent',actor,device)">确认</el-button></template>
 </el-dialog>
 </div>
 </template>

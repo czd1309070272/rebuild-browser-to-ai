@@ -27,8 +27,8 @@ def exercise(exe,proc,env,address):
         invite=admin("invite")["token"]
         token=admin("agent",actor="reader")["token"]
         agent_env=dict(env,AIB_HUB_URL=url,AIB_HUB_TOKEN=token)
-        def agent(*args,ok=True):
-            r=sp.run([exe,"hub",*args],capture_output=True,env=agent_env,timeout=35)
+        def agent(*args,ok=True,payload=None):
+            r=sp.run([exe,"hub",*args],capture_output=True,env=agent_env,timeout=105,input=json.dumps(payload,ensure_ascii=False).encode() if payload is not None else None)
             assert (r.returncode==0)==ok,(args,r.stderr[:220])
             if ok:return json.loads(r.stdout)
         def wait_online():
@@ -60,6 +60,26 @@ def exercise(exe,proc,env,address):
                 assert png.startswith(b"\x89PNG")
                 print(name,"open/duplicate/conflict/read/png",len(png),round(time.monotonic()-t,2),"s")
                 if device==node:
+                    people=[i for i in range(280,0,-1) if i%16][:263]
+                    assert len(people)==263 and len(set(people))==263
+                    data=dict(employees=people,title="内测 · 263 名模拟员工",body="只核对，不提交。",attachment=True)
+                    agent("draft",device,"form",payload=data,ok=False)
+                    admin("grant_draft",actor="reader",device=device)
+                    for invalid in [dict(data,employees=[1,1]),dict(data,employees=[281]),dict(data,attachment="C:/bad")]:
+                        agent("draft",device,"form",payload=invalid,ok=False)
+                    t=time.monotonic()
+                    reply=agent("draft",device,"form",payload=data)
+                    assert reply["status"]=="completed",reply["status"]
+                    actual=json.loads(reply["result"])
+                    assert actual["employees"]==sorted(people) and len(actual["employees"])==263
+                    assert actual["title"]==data["title"] and actual["body"]==data["body"]
+                    assert actual["attachment"]["name"]=="fixture.png" and actual["attachment"]["bytes"]>0
+                    print("EXACT 263",actual["select_ms"],"ms selection,",actual["total_ms"],"ms form,",round(time.monotonic()-t,2),"s roundtrip",actual["attachment"]["bytes"],"bytes attachment")
+                    assert agent("draft",device,"form",payload=data)["duplicate"]
+                    agent("draft",device,"form",payload=dict(data,title="changed"),ok=False)
+                    assert "已选择 263 人" in agent("read",device,"after_form")["result"]
+                    if os.getenv("AIB_DRAFT_SCREEN"):
+                        Path(os.environ["AIB_DRAFT_SCREEN"]).write_bytes(base64.b64decode(agent("screenshot",device,"proof")["result"],validate=True))
                     local("stop")
                     time.sleep(6)
                     assert not any(d["online"] for d in agent("list")["devices"])
@@ -89,3 +109,4 @@ if __name__=="__main__":
             finally:
                 proc.stdin.close()
                 proc.wait(timeout=10)
+    print("ALL PASS")

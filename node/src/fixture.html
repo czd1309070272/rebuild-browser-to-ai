@@ -1,6 +1,20 @@
 <!doctype html><html lang="zh"><meta charset="utf-8"><title>AIB Node</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
-<style>body{background:#101722;color:white;font:24px system-ui;margin:12%}small{color:#60dcbb}</style>
-<small>AIB NODE · LOCAL FIXTURE</small><h1>浏览器已就绪</h1>
-<label>工作区 <input value="AIB-H1" readonly></label>
-<button type="button">测试按钮</button></html>
+<style>
+body{background:#0a111c;color:#ebf2fa;font:16px system-ui;margin:36px auto;width:min(92%,920px)}
+small,output{color:#5ad9b1}h1{font-size:28px;margin:10px 0 22px}main{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+section{background:#111c2b;padding:22px;border:1px solid #253449;border-radius:14px}
+input,textarea,select,button{font:inherit;border-radius:7px;color:#e3ebf8;background:#0b121d;border:1px solid #2e4259;padding:9px}
+input,textarea,select{display:block;box-sizing:border-box;width:100%;margin:8px 0 18px}
+option{padding:5px}option:checked{background:#155844;color:#a1f6db}button{margin-left:10px;font-size:13px}
+label{display:block;color:#acbdd4}output{font-size:20px;font-weight:600}textarea{resize:none}
+</style>
+<small>AIB NODE · LOCAL FIXTURE</small><h1>模拟员工选择 · 离线草稿</h1>
+<main><section>
+<label>工作区<input value="AIB-H1" readonly></label>
+<label>标题<input id="title"></label>
+<label>正文<textarea id="body" rows="4"></textarea></label>
+<label>测试附件<input type="file" id="file" accept="image/png"></label>
+</section><section><label>员工名单 · 280 人<select id="employees" multiple size="10"><!--options--></select></label>
+<output id="count">已选择 0 人</output><button type="button">测试按钮</button>
+</section></main><p>隔离环境 · 不提供提交或发送操作</p></html>

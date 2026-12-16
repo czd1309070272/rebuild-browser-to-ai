@@ -17,7 +17,7 @@ pub async fn overview(State(db): State<Db>, h: HeaderMap) -> Api<Json<Value>> {
         for row in db.query("SELECT json_build_object('actor',actor,'action',action,'target',target,'created',created) FROM events WHERE space=$1 ORDER BY seq DESC LIMIT 50",&[&u.space]).await.map_err(|_|DB)?{
             events.push(row.get::<_,Value>(0));
         }
-        for row in db.query("SELECT json_build_object('actor',actor,'device',device,'expires',expires) FROM grants WHERE space=$1 AND expires>now()",&[&u.space]).await.map_err(|_|DB)?{
+        for row in db.query("SELECT json_build_object('actor',actor,'device',device,'expires',expires,'draft',allow_draft) FROM grants WHERE space=$1 AND expires>now()",&[&u.space]).await.map_err(|_|DB)?{
             grants.push(row.get::<_,Value>(0));
         }
         for row in db.query("SELECT actor FROM principal WHERE role='agent' AND space=$1 AND expires>now() ORDER BY actor",&[&u.space]).await.map_err(|_|DB)?{agents.push(row.get::<_,String>(0))}
@@ -53,6 +53,11 @@ async fn link(db: Db, space: String, id: String, digest: String, mut socket: Web
         tokio::select! {
             incoming=socket.recv()=>{
                 let Some(Ok(Message::Text(data)))=incoming else{break};
+                if data=="busy" && pending.is_some(){
+                    let updated=db.lock().await.execute("UPDATE gateways SET seen=now() WHERE space=$1 AND id=$2 AND epoch=$3",&[&space,&id,&epoch]).await;
+                    if !matches!(updated,Ok(1)){break}
+                    continue
+                }
                 if let Ok(list)=serde_json::from_str::<Vec<Device>>(&data){
                     if list.len()>500||list.iter().any(|d|!valid(&d.id)||d.label.len()>192){break}
                     if report(&mut *db.lock().await,&space,&id,&epoch,&digest,first,list).await.is_err(){break}
@@ -69,7 +74,7 @@ async fn link(db: Db, space: String, id: String, digest: String, mut socket: Web
                 if task.done.is_closed(){continue}
                 let d=task.body["device"].as_str().unwrap_or_default();
                 let a=task.body["actor"].as_str().unwrap_or_default();
-                let allowed=db.lock().await.query_opt("SELECT 1 FROM grants x JOIN gateways g ON g.space=x.space JOIN devices d ON d.id=x.device AND d.space=x.space AND d.gateway=g.id WHERE x.space=$1 AND x.actor=$2 AND x.device=$3 AND x.expires>now() AND g.epoch=$4 AND d.present AND d.shared",&[&space,&a,&d,&epoch]).await;
+                let allowed=db.lock().await.query_opt("SELECT 1 FROM grants x JOIN gateways g ON g.space=x.space JOIN devices d ON d.id=x.device AND d.space=x.space AND d.gateway=g.id WHERE x.space=$1 AND x.actor=$2 AND x.device=$3 AND x.expires>now() AND g.epoch=$4 AND d.present AND d.shared AND (NOT $5 OR x.allow_draft)",&[&space,&a,&d,&epoch,&(task.body["action"]=="draft")]).await;
                 if !matches!(allowed,Ok(Some(_))){let _=task.done.send(json!({"ok":false}));continue}
                 if socket.send(Message::Text(task.body.to_string().into())).await.is_err(){break}
                 pending=Some(task);

@@ -11,6 +11,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+# Opt-in integration tests require the separate Hub binary, PostgreSQL and Python clients.
+HUB_SUITES = {"hub_acceptance": "acceptance.py", "hub_routing": "routing.py"}
 SUITES = [
     "gateway_test", "node_test", "speed_test", "plugin_verifier", "plugin_evolution", "plugin_journey", "plugin_sdk", "plugin_test", "plugin_audit_test", "plugin_baseline",
     "cli_test", "cli_dev_test", "actiondiff_test", "forms_test", "fold_test",
@@ -51,9 +53,9 @@ def main():
     if args and (os.path.isfile(args[0]) or args[0].lower().endswith((".exe", "aib"))):
         exe, args = os.path.abspath(args.pop(0)), args
     suites = args or SUITES
-    unknown = [s for s in suites if s not in SUITES]
+    unknown = [s for s in suites if s not in SUITES and s not in HUB_SUITES]
     if unknown or not os.path.isfile(exe):
-        print(f"usage: python tests/run_all.py [aib binary] [{'|'.join(SUITES)}] (binary: {exe}, exists: {os.path.isfile(exe)})")
+        print(f"usage: python tests/run_all.py [aib binary] [{'|'.join([*SUITES, *HUB_SUITES])}] (binary: {exe}, exists: {os.path.isfile(exe)})")
         return 2
     # Keep evidence, profiles and the suites' own temporary files outside the served fixtures.
     with tempfile.TemporaryDirectory(prefix="aib-tests-") as tmp:
@@ -76,7 +78,12 @@ def run_suites(exe, suites, base, env):
     for name in suites:
         t = time.time()
         try:
-            r = subprocess.run([sys.executable, os.path.join(HERE, name + ".py"), exe, base], capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=ROOT, timeout=600)
+            command = [sys.executable, os.path.join(HERE, name + ".py"), exe, base]
+            if name in HUB_SUITES:
+                hub = os.path.join(os.path.dirname(exe), "aib-hub" + (".exe" if os.name == "nt" else ""))
+                command = [sys.executable, os.path.join(ROOT, "hub", "tests", HUB_SUITES[name])]
+                command.extend([hub, exe] if name == "hub_acceptance" else [exe])
+            r = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=ROOT, timeout=600)
             out = r.stdout + r.stderr
             if r.returncode:
                 out += f"\nFAIL exit code {r.returncode}"

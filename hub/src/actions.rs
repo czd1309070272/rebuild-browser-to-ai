@@ -16,6 +16,8 @@ pub struct Command {
     device: String,
     id: String,
     action: String,
+    #[serde(default)]
+    draft: Option<Value>,
 }
 pub async fn execute(
     State(db): State<Db>,
@@ -26,11 +28,23 @@ pub async fn execute(
         || !valid(&c.device)
         || !matches!(
             c.action.as_str(),
-            "health" | "open" | "read" | "screenshot" | "close" | "status"
+            "health" | "draft" | "open" | "read" | "screenshot" | "close" | "status"
         )
     {
         return Err(BAD);
     }
+    if (c.action == "draft") != c.draft.is_some() {
+        return Err(BAD);
+    }
+    let payload_hash = if let Some(d) = &c.draft {
+        let encoded = d.to_string();
+        if !d.is_object() || encoded.len() > 4096 {
+            return Err(BAD);
+        }
+        hash(&encoded)
+    } else {
+        String::new()
+    };
     let (send, recv) = oneshot::channel();
     let (space, actor) = {
         let mut conn = db.lock().await;
@@ -42,17 +56,20 @@ pub async fn execute(
         let a = &u.actor;
         let d = &c.device;
         let tx = conn.transaction().await.map_err(|_| DB)?;
-        let row=tx.query_opt("SELECT g.epoch,d.online AND g.seen>now()-interval '30 seconds',floor(extract(epoch from least(p.expires,x.expires,now()+interval '20 seconds'))*1000)::bigint FROM devices d JOIN gateways g ON g.space=d.space AND d.gateway=g.id JOIN grants x ON x.space=d.space AND x.device=d.id JOIN principal p ON x.space=p.space AND x.actor=p.actor WHERE d.space=$1 AND d.id=$2 AND d.present AND d.shared AND x.actor=$3 AND x.expires>now() AND p.expires>now()",&[s,d,a]).await.map_err(|_|DB)?.ok_or(DENY)?;
+        let row=tx.query_opt("SELECT g.epoch,d.online AND g.seen>now()-interval '30 seconds',floor(extract(epoch from least(p.expires,x.expires,now()+interval '85 seconds'))*1000)::bigint,x.allow_draft FROM devices d JOIN gateways g ON g.space=d.space AND d.gateway=g.id JOIN grants x ON x.space=d.space AND x.device=d.id JOIN principal p ON x.space=p.space AND x.actor=p.actor WHERE d.space=$1 AND d.id=$2 AND d.present AND d.shared AND x.actor=$3 AND x.expires>now() AND p.expires>now()",&[s,d,a]).await.map_err(|_|DB)?.ok_or(DENY)?;
+        if c.action == "draft" && !row.get::<_, bool>(3) {
+            return Err(DENY);
+        }
         if let Some(old) = tx
             .query_opt(
-                "SELECT device,action,status FROM operations WHERE space=$1 AND actor=$2 AND id=$3",
+                "SELECT device,action,status,payload_hash FROM operations WHERE space=$1 AND actor=$2 AND id=$3",
                 &[s, a, &c.id],
             )
             .await
             .map_err(|_| DB)?
         {
             if old.get::<_, String>(0) != *d
-                || (c.action != "status" && old.get::<_, String>(1) != c.action)
+                || (c.action != "status" && (old.get::<_, String>(1) != c.action||old.get::<_,String>(3)!=payload_hash))
             {
                 return Err(StatusCode::CONFLICT);
             }
@@ -81,7 +98,7 @@ pub async fn execute(
         if count == 0 {
             return Err(StatusCode::CONFLICT);
         }
-        tx.execute("INSERT INTO operations(space,actor,id,device,action,status) VALUES($1,$2,$3,$4,$5,'pending')",&[s,a,&c.id,d,&c.action]).await.map_err(|_|DB)?;
+        tx.execute("INSERT INTO operations(space,actor,id,device,action,status,payload_hash) VALUES($1,$2,$3,$4,$5,'pending',$6)",&[s,a,&c.id,d,&c.action,&payload_hash]).await.map_err(|_|DB)?;
         tx.execute(
             "INSERT INTO events(space,actor,action,target) VALUES($1,$2,$3,$4)",
             &[s, a, &c.action, &format!("{d}/{}", c.id)],
@@ -90,17 +107,20 @@ pub async fn execute(
         .map_err(|_| DB)?;
         tx.commit().await.map_err(|_| DB)?;
         slot.send(Task {
-            body: json!({"device":d,"id":c.id,"actor":a,"action":c.action,"deadline_ms":ttl}),
+            body: json!({"device":d,"id":c.id,"actor":a,"action":c.action,"deadline_ms":ttl,"draft":c.draft}),
             done: send,
         });
         (u.space, u.actor)
     };
     let id = c.id;
     let work = tokio::spawn(async move {
-        let reply = tokio::time::timeout(Duration::from_secs(25), recv)
-            .await
-            .ok()
-            .and_then(Result::ok);
+        let reply = tokio::time::timeout(
+            Duration::from_secs(if c.action == "draft" { 90 } else { 25 }),
+            recv,
+        )
+        .await
+        .ok()
+        .and_then(Result::ok);
         let outcome = match &reply {
             Some(v) if v["ok"] == true => "completed",
             Some(v) if v["ok"] == false => "failed",

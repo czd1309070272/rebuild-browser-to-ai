@@ -9,6 +9,7 @@ pub enum Action {
     Open,
     Read,
     Screenshot,
+    Draft,
     Close,
 }
 
@@ -30,6 +31,8 @@ pub struct Request {
     pub id: String,
     pub deadline_ms: u64,
     pub action: Action,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<Draft>,
     /// Local site alias, not a caller-supplied URL.
     pub site: String,
 }
@@ -71,6 +74,11 @@ pub fn valid_id(s: &str) -> bool {
 
 impl Request {
     pub fn check(&self, grant: &Grant, supported: &[Action], now_ms: u64) -> Result<(), Fault> {
+        if !matches!((&self.action,&self.draft),(Action::Draft,Some(d)) if d.valid())
+            && (self.action == Action::Draft || self.draft.is_some())
+        {
+            return Err(Fault::Invalid);
+        }
         if self.version != VERSION {
             return Err(Fault::Version);
         }
@@ -132,6 +140,7 @@ mod tests {
                 id: "r".into(),
                 target: target.clone(),
                 action: Action::Open,
+                draft: None,
                 site: "fixture".into(),
                 deadline_ms: 100,
             },
@@ -192,5 +201,29 @@ mod tests {
             Err(Fault::Conflict)
         );
         assert_eq!(calls, 1);
+    }
+}
+/// Offline simulation only. Values are never interpreted as URLs, script, or paths.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Draft {
+    pub title: String,
+    pub body: String,
+    pub employees: Vec<u16>,
+    pub attachment: bool,
+}
+impl Draft {
+    pub fn valid(&self) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        !self.title.trim().is_empty()
+            && self.title.len() <= 128
+            && !self.title.contains(['\r', '\n', '\0'])
+            && self.body.len() <= 512
+            && !self.body.contains(['\r', '\0'])
+            && (1..=263).contains(&self.employees.len())
+            && self
+                .employees
+                .iter()
+                .all(|&id| (1..=280).contains(&id) && seen.insert(id))
     }
 }

@@ -47,9 +47,9 @@ cargo build --release
 .\target\release\aib.exe --session demo stop
 ```
 
-## 集中管理（H4）
+## 集中管理（H5）
 
-[Hub 管理台](hub/README.md) 提供设备目录、工作区隔离、网关注册、Agent 授权与审计。启动器「设备与网关」可加入 Hub，按设备选择共享。获授权的 Agent 可用 `aib hub list` 和 `aib hub <动作> <设备 ID> <请求 ID>` 访问隔离页面。独立使用 AIB 不依赖 Hub。
+[Hub 管理台](hub/README.md) 提供设备目录、工作区隔离、网关注册、Agent 授权与审计。启动器「设备与网关」可加入 Hub，按设备选择共享。获授权的 Agent 可用 `aib hub list` 和 `aib hub <动作> <设备 ID> <请求 ID>` 访问隔离页面。另可单独授权 [离线表单与 263 人试点](docs/hub-h5.md)。独立使用 AIB 不依赖 Hub。
 
 ## 轻量节点与网关（H2）
 

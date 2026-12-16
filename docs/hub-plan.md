@@ -1,6 +1,6 @@
 # AIB Hub、桌面网关与轻量节点实施计划
 
-草案 v0.1 · 2026-12-16 · 尚未实现。现有行为以 [架构索引](architecture.md) 为准。
+设计基线 v0.1 · 2026-12-16。分阶段验收见 [H0](hub-h0.md)、[H1](hub-h1.md)、[H2](hub-h2.md)、[H3–H4](../hub/README.md)、[H5](hub-h5.md)。本轮覆盖本机和局域网隔离表单。独立公网 HTTPS/WSS、真实 UAT 和生产迁移待验证。现有行为以 [架构索引](architecture.md) 为准。
 
 ## 1. 目标与部署
 

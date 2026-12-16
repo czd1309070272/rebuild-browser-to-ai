@@ -48,3 +48,5 @@ CREATE TABLE IF NOT EXISTS leases(
  PRIMARY KEY(space,device)
 );
 UPDATE operations SET status='unknown' WHERE status='pending';
+ALTER TABLE grants ADD COLUMN IF NOT EXISTS allow_draft boolean NOT NULL DEFAULT false;
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS payload_hash text NOT NULL DEFAULT '';

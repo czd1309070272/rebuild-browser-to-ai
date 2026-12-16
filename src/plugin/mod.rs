@@ -200,3 +200,23 @@ pub fn task(req: &Value) -> Result<Value> {
     }
     Ok(last)
 }
+
+/// Only the built-in offline fixture. No registry package, grant, or site binding is imported.
+pub(crate) fn fixture_plan(draft:&aib_protocol::Draft)->Result<Vec<u16>>{
+    ensure!(draft.valid(),"invalid offline draft");
+    let package=Package{
+        manifest:serde_json::from_str(include_str!("../../plugins/batch-select/plugin.json"))?,
+        source:include_str!("../../plugins/batch-select/main.js").into(),
+    };
+    package.validate()?;
+    let snapshot=planner::Snapshot{
+        options:(1..=280).map(|n|planner::OptionRow{path:format!("员工 {n:03}"),disabled:false}).collect(),
+        selected:vec![]
+    };
+    let names=draft.employees.iter().map(|n|format!("员工 {n:03}")).collect::<Vec<_>>();
+    let plan=planner::plan(&package,&names,&snapshot)?;
+    ensure!(plan.skipped.is_empty()&&plan.indices.len()==names.len(),"incomplete plan");
+    let ids=plan.indices.iter().map(|i|(i+1) as u16).collect::<Vec<_>>();
+    ensure!(ids==draft.employees,"fixture plan mismatch");
+    Ok(ids)
+}

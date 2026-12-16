@@ -49,6 +49,7 @@ async fn request(me: &Identity, row: &Row, action: Action) -> Result<String> {
         me,
         row,
         action,
+        None,
         id,
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64 + 60_000,
     )
@@ -58,6 +59,7 @@ async fn request_id(
     me: &Identity,
     row: &Row,
     action: Action,
+    draft: Option<aib_protocol::Draft>,
     id: String,
     deadline_ms: u64,
 ) -> Result<String> {
@@ -71,6 +73,7 @@ async fn request_id(
     let req = Request {
         target,
         action,
+        draft,
         site: "fixture".into(),
         id: id.clone(),
         version: VERSION,

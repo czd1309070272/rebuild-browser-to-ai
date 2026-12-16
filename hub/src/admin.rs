@@ -45,8 +45,8 @@ pub async fn manage(
             tx.execute("INSERT INTO principal(digest,space,actor,role,expires) VALUES($1,$2,$3,$4,now()+$5::int*interval '1 second')",&[&hash(&secret),s,&id,&op.op,&ttl]).await.map_err(|_|StatusCode::CONFLICT)?;
             result = json!({"token":secret,"ttl":ttl});
         }
-        "grant" => {
-            let count=tx.execute("INSERT INTO grants SELECT p.space,p.actor,d.id,now()+interval '1 hour' FROM principal p JOIN devices d ON p.space=d.space WHERE p.space=$1 AND p.actor=$2 AND p.role='agent' AND p.expires>now() AND d.id=$3 AND d.present AND d.shared ON CONFLICT(space,actor,device) DO UPDATE SET expires=excluded.expires",&[s,actor,device]).await.map_err(|_|DB)?;
+        "grant" | "grant_draft" => {
+            let count=tx.execute("INSERT INTO grants(space,actor,device,expires,allow_draft) SELECT p.space,p.actor,d.id,now()+interval '1 hour',$4 FROM principal p JOIN devices d ON p.space=d.space WHERE p.space=$1 AND p.actor=$2 AND p.role='agent' AND p.expires>now() AND d.id=$3 AND d.present AND d.shared ON CONFLICT(space,actor,device) DO UPDATE SET expires=excluded.expires,allow_draft=excluded.allow_draft",&[s,actor,device,&(op.op=="grant_draft")]).await.map_err(|_|DB)?;
             if count == 0 {
                 return Err(DENY);
             }
