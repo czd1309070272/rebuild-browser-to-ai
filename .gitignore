@@ -6,6 +6,7 @@
 # the probes, benchmarks, live-site checks and scratch output stay local
 /tests/*
 !/tests/run_all.py
+!/tests/node_test.py
 !/tests/cli_test.py
 !/tests/cli_dev_test.py
 !/tests/actiondiff_test.py

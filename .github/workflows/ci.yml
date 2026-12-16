@@ -12,12 +12,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      - name: Hub protocol
-        run: cargo test --locked -j 2 --manifest-path protocol/Cargo.toml --target-dir target
-      - name: Unit tests
-        run: cargo test --release
+      - name: Workspace unit tests (including Hub protocol)
+        run: cargo test --locked --release -j 2
       - name: Build
-        run: cargo build --release
+        run: cargo build --locked --release -j 2
       - name: Regression suites (a real browser, local fixture pages)
         run: python tests/run_all.py target/release/aib.exe
 
@@ -30,5 +28,5 @@ jobs:
         with:
           workspaces: launcher
       - name: Build the launcher
-        run: cargo build --release
+        run: cargo build --locked --release -j 2
         working-directory: launcher

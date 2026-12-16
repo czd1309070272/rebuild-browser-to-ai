@@ -1,9 +1,15 @@
+[workspace]
+members = ["protocol", "runtime", "node"]
+default-members = [".", "protocol", "runtime", "node"]
+resolver = "3"
+
 [package]
 name = "aib"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+aib-runtime = { path = "runtime" }
 anyhow = "1.0.105"
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

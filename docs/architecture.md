@@ -2,7 +2,7 @@
 
 [使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md)
 
-AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
+AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 Cargo 工作区构建 `aib` 和 [轻量节点](hub-h1.md)，共用 Cargo.lock。桌面启动器 launcher/ 保持独立工作区。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
 ## 插件站点隔离
 
@@ -47,7 +47,10 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ```text
 .
 ├── AGENTS.md / README.md           改动约定与使用入口
-├── Cargo.toml / Cargo.lock         主程序依赖
+├── Cargo.toml / Cargo.lock         工作区依赖
+├── protocol/                       Hub 消息与授权检查
+├── runtime/Cargo.toml              共享运行库，入口 src/runtime.rs
+├── node/                           H1 管道服务与内置页面
 ├── .cargo/config.toml              默认构建并行度
 ├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
 ├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源

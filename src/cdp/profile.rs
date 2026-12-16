@@ -63,7 +63,7 @@ Close that session, or ask the AI to open the site and hand it to you (handoff) 
         }
     }
 
-    pub(super) fn temp() -> Self {
+    pub fn temp() -> Self {
         let path = std::env::temp_dir().join(format!("aib-profile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         Self { path, persistent: false, _lock: None }

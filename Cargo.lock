@@ -6,6 +6,7 @@ version = 4
 name = "aib"
 version = "0.1.0"
 dependencies = [
+ "aib-runtime",
  "anyhow",
  "base64",
  "futures-util",
@@ -18,6 +19,38 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows-sys",
+]
+
+[[package]]
+name = "aib-node"
+version = "0.1.0"
+dependencies = [
+ "aib-protocol",
+ "aib-runtime",
+ "anyhow",
+ "base64",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "aib-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "aib-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

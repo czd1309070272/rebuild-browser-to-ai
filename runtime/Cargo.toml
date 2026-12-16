@@ -1,0 +1,16 @@
+[package]
+name = "aib-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+path = "../src/runtime.rs"
+
+[dependencies]
+anyhow = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+tokio = { version = "1", features = ["rt", "macros", "process", "time", "sync", "fs", "io-util", "net"] }
+tokio-tungstenite = { version = "0.30", features = ["connect"] }

@@ -47,6 +47,10 @@ cargo build --release
 .\target\release\aib.exe --session demo stop
 ```
 
+## 轻量节点（H1）
+
+根工作区同时构建 aib 和 aib-node。轻量端当前只接受本地管道输入，运行内置离线测试页，尚未开放局域网配对。[独立构建和验证](docs/hub-h1.md) · [Hub 计划](docs/hub-plan.md)
+
 ## 作为 MCP 服务使用
 
 在 MCP 客户端里添加（路径换成你自己的）。Claude Code 的项目级 `.mcp.json`：
