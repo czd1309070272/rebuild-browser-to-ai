@@ -12,6 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      - name: Hub protocol
+        run: cargo test --locked -j 2 --manifest-path protocol/Cargo.toml --target-dir target
       - name: Unit tests
         run: cargo test --release
       - name: Build

@@ -1,6 +1,6 @@
 # AIB 当前架构与维护索引
 
-[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md)
+[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 计划](hub-plan.md) · [协议与验收](hub-h0.md)
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
