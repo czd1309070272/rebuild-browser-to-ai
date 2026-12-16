@@ -22,7 +22,7 @@ with tempfile.TemporaryDirectory() as tmp:
 
     def stamp(name):
         run(name, "click", ids[name])
-        return int(re.search(r"stamp=(\d+)", run(name, "read"))[1])
+        return [int(v) for v in re.findall(r"stamp=(\d+)", run(name, "read"))]
 
     ids = {}
     try:
@@ -31,14 +31,17 @@ with tempfile.TemporaryDirectory() as tmp:
             ids[name] = re.search(r"\[(\d+) ", page)[1]
         policy.write_text('{"perSecond":2}')
         with ThreadPoolExecutor(2) as pool:
-            times = sorted(pool.map(stamp, sessions * 2))
+            # Two jobs may share one session. Read the event history once both finish.
+            list(pool.map(lambda name: run(name, "click", ids[name]), sessions * 2))
+        times = sorted(int(v) for name in sessions for v in re.findall(r"stamp=(\d+)", run(name, "read")))
+        assert len(times) == 4, times
         print("shared clock", times)
         assert all(b - a >= 498 for a, b in zip(times, times[1:]))
         policy.write_text("invalid")
         run(sessions[0], "click", ids[sessions[0]], fail=True)
         assert "stamp=" in run(sessions[0], "read")
         policy.write_text('{"perSecond":0}')
-        assert stamp(sessions[0]) > times[-1]
+        assert stamp(sessions[0])[-1] > times[-1]
     finally:
         for name in sessions:
             run(name, "stop")

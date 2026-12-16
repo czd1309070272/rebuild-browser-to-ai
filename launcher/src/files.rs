@@ -359,7 +359,8 @@ pub struct RemoteRow {
     pub name: String,
     pub host: String,
     pub port: u16,
-    pub token: String,
+    pub tunnel: Value,
+    pub paused: bool,
 }
 
 /// The computers this one may control (what `aib remote add` saved).
@@ -378,7 +379,7 @@ pub fn remotes() -> Vec<RemoteRow> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter_map(|(n, r)| Some(RemoteRow { device_id: r["device_id"].as_str().map(str::to_owned), name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() }))
+        .filter_map(|(n, r)| Some(RemoteRow { device_id: r["device_id"].as_str().map(str::to_owned), name: n.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, tunnel: r["tunnel"].clone(), paused: r["tunnel"]["paused"] == true }))
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
@@ -413,18 +414,12 @@ pub fn server_up(listen: &str) -> bool {
 // ---- another computer's evidence, fetched through its aib server ----
 
 /// One request to a computer's server (see aib's `cli/remote.rs`): a line of JSON out, one back.
-pub fn remote_call(r: &RemoteRow, mut req: Value) -> Result<Value, String> {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::ToSocketAddrs;
-    req["token"] = Value::String(r.token.clone());
-    req["session"] = Value::String("default".into());
-    let addr = (r.host.as_str(), r.port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address")?;
-    let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(3)).map_err(|e| format!("{}: {e}", r.name))?;
-    s.set_read_timeout(Some(std::time::Duration::from_secs(20))).ok();
-    s.write_all(format!("{req}\n").as_bytes()).map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(s).read_line(&mut line).map_err(|e| format!("{}: {e}", r.name))?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+pub fn remote_call(r: &RemoteRow, req: Value) -> Result<Value, String> {
+    // Reuse CLI routing, including tunnel selection and pause. No launcher copy of the token.
+    let exe = crate::run::find_exe(&crate::config::Config::load().exe).ok_or("找不到 AIB")?;
+    let (ok, out) = crate::run::aib(&exe, &["remote", "__read", &r.name, &req.to_string()], &[]);
+    if !ok { return Err(out); }
+    let v: Value = serde_json::from_str(&out).map_err(|e| e.to_string())?;
     if v["ok"].as_bool() == Some(true) { Ok(v) } else { Err(v["text"].as_str().unwrap_or("refused").to_string()) }
 }
 

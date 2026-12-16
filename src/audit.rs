@@ -60,11 +60,14 @@ fn append(line: &Value) {
     if let Some(dir) = f.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
+    // Coordinate append and rotation across independent CLI and MCP processes.
+    let Ok(guard) = std::fs::File::options().read(true).write(true).create(true).truncate(false).open(f.with_extension("lock")) else { return };
+    if guard.lock().is_err() { return; }
     if std::fs::metadata(&f).is_ok_and(|m| m.len() > MAX_BYTES) {
         trim(&f);
     }
     if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&f) {
-        let _ = writeln!(file, "{line}");
+        let _ = file.write_all(format!("{line}\n").as_bytes());
     }
 }
 

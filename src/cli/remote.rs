@@ -10,6 +10,7 @@
 
 use super::*;
 mod discovery;
+mod tunnel;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 pub const DEFAULT_PORT: u16 = 7799;
@@ -23,6 +24,7 @@ pub struct Remote {
     pub host: String,
     pub port: u16,
     pub token: String,
+    tunnel: Value,
     pub device_id: Option<String>,
 }
 
@@ -37,7 +39,7 @@ fn load_all() -> Vec<Remote> {
         .into_iter()
         .flatten()
         .filter_map(|(name, r)| {
-            Some(Remote { device_id: r["device_id"].as_str().map(str::to_owned), name: name.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() })
+            Some(Remote { tunnel: r["tunnel"].clone(), device_id: r["device_id"].as_str().map(str::to_owned), name: name.clone(), host: r["host"].as_str()?.to_string(), port: u16::try_from(r["port"].as_u64()?).ok()?, token: r["token"].as_str()?.to_string() })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name));
@@ -47,11 +49,13 @@ fn load_all() -> Vec<Remote> {
 fn save_all(all: &[Remote]) -> Result<()> {
     let mut m = serde_json::Map::new();
     for r in all {
-        m.insert(r.name.clone(), json!({"host": r.host, "port": r.port, "token": r.token, "device_id": r.device_id}));
+        m.insert(r.name.clone(), json!({"tunnel": r.tunnel, "host": r.host, "port": r.port, "token": r.token, "device_id": r.device_id}));
     }
     let f = registry_file();
     std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
-    std::fs::write(f, serde_json::to_string_pretty(&Value::Object(m))?)?;
+    let tmp = f.with_extension(format!("{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serde_json::to_string_pretty(&Value::Object(m))?)?;
+    std::fs::rename(tmp, f)?;
     Ok(())
 }
 
@@ -67,18 +71,33 @@ fn find(name: &str) -> Result<Remote> {
 
 /// The wire call: one request, one answer. Every call is written to this computer's own audit log
 /// (`crate::audit`) before returning, whether it reached the other computer or not.
-pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> Result<Value> {
+pub async fn call(r: &Remote, session: &str, req: Value, wait: Duration) -> Result<Value> {
+    send(r, session, req, wait, true).await
+}
+
+async fn send(r: &Remote, session: &str, mut req: Value, wait: Duration, registered: bool) -> Result<Value> {
     let started = crate::audit::now_ms();
     let op = req["op"].as_str().unwrap_or("").to_string();
     let tool = req["name"].as_str().map(str::to_string);
     let args = req.get("args").cloned();
-    req["token"] = json!(r.token);
     req["session"] = json!(session);
     let result: Result<Value> = async {
-        let sock = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect((r.host.as_str(), r.port)))
-            .await
-            .map_err(|_| anyhow!("{}: {}:{} did not answer within 8 s (is `aib serve` running there, and is the port open in its firewall?)", r.name, r.host, r.port))?
-            .map_err(|e| anyhow!("{}: cannot connect to {}:{} ({e}); is `aib serve` running there, and is the port open in its firewall?", r.name, r.host, r.port))?;
+        // A long-lived MCP process must observe pause, removal and route changes.
+        let current = if registered { Some(find(&r.name)?) } else { None };
+        if let Some(now) = &current {
+            anyhow::ensure!(now.token == r.token && now.device_id == r.device_id, "设备配对已变更，请重新连接");
+        }
+        let r = current.as_ref().unwrap_or(r);
+        req["token"] = json!(r.token);
+        let (sock, route) = if !r.tunnel.is_null() {
+            tunnel::connect(r).await?
+        } else {
+            let sock = tokio::time::timeout(Duration::from_secs(8), TcpStream::connect((r.host.as_str(), r.port)))
+                .await
+                .map_err(|_| anyhow!("{}: {}:{} did not answer within 8 s (is `aib serve` running there, and is the port open in its firewall?)", r.name, r.host, r.port))?
+                .map_err(|e| anyhow!("{}: cannot connect to {}:{} ({e}); is `aib serve` running there, and is the port open in its firewall?", r.name, r.host, r.port))?;
+            (sock, String::new())
+        };
         let (rd, mut wr) = sock.into_split();
         wr.write_all(format!("{req}\n").as_bytes()).await?;
         wr.flush().await?;
@@ -87,7 +106,9 @@ pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> 
             .await
             .map_err(|_| anyhow!("{}: no answer within {} s", r.name, wait.as_secs()))??
             .ok_or_else(|| anyhow!("{}: the connection was closed without an answer (this computer may not be allowed by its --allow list)", r.name))?;
-        Ok(serde_json::from_str(&line)?)
+        let mut reply: Value = serde_json::from_str(&line)?;
+        if op == "hello" && !route.is_empty() { reply["route"] = json!(route); }
+        Ok(reply)
     }
     .await;
     crate::audit::log(&r.name, &op, tool.as_deref(), args.as_ref(), &result, started, crate::audit::now_ms());
@@ -97,7 +118,7 @@ pub async fn call(r: &Remote, session: &str, mut req: Value, wait: Duration) -> 
 // ---- `aib remote ...` ----
 
 async fn save_pair(r: Remote) -> Result<()> {
-    let reply = call(&r, "default", json!({"op": "hello"}), Duration::from_secs(10)).await?;
+    let reply = send(&r, "default", json!({"op": "hello"}), Duration::from_secs(10), false).await?;
     if reply["ok"] != true {
         bail!("配对失败，请检查令牌");
     }
@@ -152,12 +173,20 @@ $c=Get-Content -Raw -LiteralPath (Join-Path $root 'server.json') | ConvertFrom-J
     if !out.status.success() { bail!("SSH 身份验证或远端 AIB 配置读取失败"); }
     let c: Credential = serde_json::from_slice(&out.stdout).map_err(|_| anyhow!("远端配对信息无效"))?;
     if c.id != id || c.token.is_empty() || c.port == 0 { bail!("远端设备身份或服务配置不匹配"); }
-    save_pair(Remote {name: name.into(), host: c.ip.to_string(), port: c.port, token: c.token, device_id: Some(id.into())}).await
+    save_pair(Remote {tunnel: Value::Null, name: name.into(), host: c.ip.to_string(), port: c.port, token: c.token, device_id: Some(id.into())}).await
 }
 
 pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
     let sub = p.pos.first().map(String::as_str).unwrap_or("list");
     match sub {
+        "tunnel" => return tunnel::manage(&p.pos[1..]).await,
+        "__supervise" if p.pos.len() == 2 => return tunnel::supervise(&p.pos[1]).await,
+        "__read" if p.pos.len() == 3 => {
+            let r = find(&p.pos[1])?;
+            let req: Value = serde_json::from_str(&p.pos[2])?;
+            anyhow::ensure!(matches!(req["op"].as_str(), Some("memory_list" | "evidence_runs" | "evidence_steps" | "evidence_shot")), "unsupported read");
+            println!("{}", call(&r, "default", req, Duration::from_secs(20)).await?);
+        }
         "pair-trusted" => {
             let [_, name, id] = p.pos.as_slice() else { bail!("usage: aib remote pair-trusted <name> <device-id>"); };
             pair_trusted(name, id).await?;
@@ -174,11 +203,12 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
                 Some((h, port)) if !h.is_empty() && !h.ends_with(':') => (h.to_string(), port.parse::<u16>().map_err(|_| anyhow!("{port:?} is not a port"))?),
                 _ => (addr.clone(), DEFAULT_PORT),
             };
-            let r = Remote { name: name.clone(), host, port, token: token.clone(), device_id: p.pos.get(4).filter(|_| sub == "pair").cloned() };
+            let r = Remote { tunnel: Value::Null, name: name.clone(), host, port, token: token.clone(), device_id: p.pos.get(4).filter(|_| sub == "pair").cloned() };
             if sub == "pair" {
                 return save_pair(r).await;
             }
             let mut all = load_all();
+            anyhow::ensure!(!all.iter().any(|item| &item.name == name && !item.tunnel.is_null()), "设备已托管，请先关闭隧道再替换配对");
             all.retain(|r| &r.name != name);
             all.push(r.clone());
             save_all(&all)?;
@@ -203,7 +233,11 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
                 println!("no computers yet. On the other computer: aib serve --show ; then here: aib remote add <name> <host:port> <token>");
             }
             for r in &all {
-                println!("{}: {}:{}", r.name, r.host, r.port);
+                if r.tunnel.is_null() {
+                    println!("{}: {}:{}", r.name, r.host, r.port);
+                } else {
+                    println!("{}: SSH ({})", r.name, if r.tunnel["paused"] == true { "已暂停" } else { "局域网优先" });
+                }
             }
         }
         "ping" => {
@@ -211,9 +245,11 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
             let r = find(name)?;
             let t = std::time::Instant::now();
             let v = call(&r, "default", json!({"op": "hello"}), Duration::from_secs(10)).await?;
-            println!("{name}: {} ({} ms)", v["text"].as_str().unwrap_or(""), t.elapsed().as_millis());
+            if v["ok"] != true { bail!("{name}: {}", v["text"].as_str().unwrap_or("refused")); }
+            let route = v["route"].as_str().map(|s| format!("{s} · ")).unwrap_or_default();
+            println!("{name}: {route}{} ({} ms)", v["text"].as_str().unwrap_or(""), t.elapsed().as_millis());
         }
-        other => bail!("aib remote: {other:?} is not discover, add, remove, list or ping"),
+        other => bail!("aib remote: {other:?} is not discover, add, remove, list, tunnel or ping"),
     }
     Ok(())
 }

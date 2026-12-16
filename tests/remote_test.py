@@ -2,6 +2,7 @@
 `aib mcp --remote`. The "other computer" is a second AIB_HOME on this one, reached over loopback."""
 import threading, re
 import json, os, socket, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
 
 exe, base = sys.argv[1], sys.argv[2]
 fails = 0
@@ -72,6 +73,33 @@ try:
     check("remote add reaches the server and says so", "added" in out and "aib server" in out, out)
     code, out = aib("remote", "ping", "pc2")
     check("remote ping", code == 0 and "aib server" in out and " ms" in out, out)
+    def audit_rows():
+        with open(os.path.join(cli_home, "audit.jsonl"), encoding="utf8") as f:
+            return [json.loads(line) for line in f]
+    before = len(audit_rows())
+    with ThreadPoolExecutor(6) as pool:
+        replies = list(pool.map(lambda _: aib("remote", "ping", "pc2"), range(12)))
+    check("parallel pings have intact audit records", all(code == 0 for code, _ in replies)
+          and len(audit_rows()) == before + 12)
+    code, out = aib("remote", "__read", "pc2", '{"op":"stop_all"}')
+    check("launcher reads cannot send actions", code != 0 and "unsupported read" in out, out)
+    code, out = aib("remote", "__read", "pc2", '{"op":"memory_list"}')
+    check("launcher reads use CLI transport", code == 0 and json.loads(out)["ok"], out)
+    code, out = aib("remote", "tunnel", "pc2", exe, "-bad", exe, "wan")
+    check("reject SSH options in place of aliases", code != 0, out)
+    registry = os.path.join(cli_home, "remotes.json")
+    with open(registry, encoding="utf8") as f:
+        saved = json.load(f)
+    peer = dict(config=os.path.abspath(exe), alias="example")
+    saved["pc2"]["tunnel"] = dict(lan=peer, wan=peer, port=port, paused=True, generation="test")
+    with open(registry, "w", encoding="utf8") as f:
+        json.dump(saved, f)
+    for args in [("remote","ping","pc2"), ("--remote","pc2","status"), ("remote","__read","pc2",'{"op":"memory_list"}')]:
+        code, out = aib(*args)
+        check("pause never falls back to live plain TCP: " + args[-1], code != 0 and "暂停" in out, out)
+    code, out = aib("remote","tunnel","pc2","off")
+    code, out = aib("remote","ping","pc2")
+    check("detaching restores original endpoint", code == 0 and "aib server" in out, out)
     code, out = aib("remote", "add", "bad", f"127.0.0.1:{port}", "not-the-token")
     check("a wrong token is refused", "wrong token" in out, out)
     aib("remote", "remove", "bad")

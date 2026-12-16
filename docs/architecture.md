@@ -1,6 +1,6 @@
 # AIB 当前架构与维护索引
 
-[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md)
+[使用说明](../README.md) · [改动检查表](../AGENTS.md) · [插件设计草案](plugin-architecture.md) · [开发模式历史规划](dev-mcp-priorities.md) · [Hub 与轻量节点实施计划（草案）](hub-plan.md)
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
@@ -57,7 +57,8 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 │   ├── cli/
 │   │   ├── args.rs / mod.rs        命令帮助、解析、守护进程、会话路由
 │   │   ├── remote.rs               注册表、配对、服务与请求转发
-│   │   └── remote/discovery.rs     mDNS 发现和设备标识
+│   │   ├── remote/discovery.rs     mDNS 发现和设备标识
+│   │   └── remote/tunnel.rs        OpenSSH 线路选择、健康检查与重连
 │   ├── mcp/
 │   │   ├── mod.rs / tools.rs       Runner、stdio 服务和工具定义
 │   │   ├── flow.rs / render.rs     动作流程和输出
@@ -98,6 +99,14 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 - [browser.rs](../src/cdp/browser.rs) 查找可执行文件旁的 `config/chrome-launch.json`。标准仓库 `target/release` 或 `target/debug` 布局会定位到仓库根。使用 `target-dev/release` 时检查该目录旁的 config，缺文件则用编译内置默认值。外部值受内置列表校验，修改后在下次启动浏览器时读取。
 - `AIB_HOME` 默认指向用户目录下的 `.aib`，含会话登记、远端配置和默认留痕。`AIB_PROFILE` 控制浏览器配置，`AIB_EVIDENCE` 可单独指定证据路径。清理仓库时保留用户数据及登录配置。
 - `remote discover` 发现设备，配对和真正的控制请求走不同路径。内网发现不会授予控制权。远端文件路径按远端解释。连接和令牌注意事项见 [README](../README.md)。
+
+### 控制端 SSH 托管
+
+配对记录 `remotes.json` 可选 `tunnel` 字段保存局域网和公网的配置路径、别名、远端端口、暂停标志与配置版本。CLI、插件、MCP 和启动器的证据与记忆读取均经 `remote::call`。每次发请求前重读配对，未托管设备沿用原连接。控制端并发写审计和轮转 audit.jsonl 时共用 audit.lock。管理命令只在本机提供，不对远端或 MCP 工具开放。
+
+`AIB_HOME/tunnels/<设备名的十六进制编码>/` 下的 owner.lock 保证每台设备只有一个管理进程。state.json 用原子替换发布本机回环端口、握手值和线路状态，不写 SSH 私钥或远端令牌。管理进程用系统 OpenSSH 转发到远端回环地址，以 AIB hello 检查可用性。新请求跟随线路切换，已接入的请求持有原连接直至结束。切换时不重发业务数据。暂停、删除或配置变更会结束原进程。Windows 用 Job Object 回收子进程。
+
+实机验证时使用独立 AIB_HOME 和 SSH 配置副本，先确认局域网，再只对副本模拟局域网不可用，结束该测试隧道的 SSH 子进程。核对公网接管、原会话回读、公网断线重连、局域网回切及暂停后停止连接。
 
 ## 验证与清理
 

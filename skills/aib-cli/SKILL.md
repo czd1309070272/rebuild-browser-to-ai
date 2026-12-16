@@ -7,6 +7,8 @@ description: How to operate web pages with the aib browser from the command line
 
 `aib` 命令把网页变成紧凑的文本，每个可操作的元素带编号 `[12 button: 提交]`，你按编号操作。回复的文本和 MCP 工具完全一样，只是通过 Bash 调用。找不到 `aib` 命令（`command not found`）时用完整路径：PowerShell 里是 `D:\newthings\aib\target\release\aib.exe`，Git Bash 里要写成 `/d/newthings/aib/target/release/aib.exe`。
 
+已配置 SSH 托管的设备会自动优先连接局域网，断线后自动重连。保留原设备名与会话名。可在控制端用 `aib remote tunnel NAME status` 查看线路，`aib remote ping NAME` 检查服务。遇到暂停或身份校验失败请让管理员核对。写入后应答丢失先回读状态，不直接重发。
+
 ## 一、命令一览
 
 ```

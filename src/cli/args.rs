@@ -67,6 +67,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--start|--install|--uninstall|--show|--regen-token]
                                   on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
   aib remote add <name> <host[:port]> <token> | discover [--json] | pair <name> <host:port> <token> [device-id] | list | remove <name> | ping <name>   the computers this one may control
+  aib remote tunnel NAME LAN_CONFIG LAN_ALIAS WAN_CONFIG WAN_ALIAS [PORT] | status | pause | resume | reconnect | off
   --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
 
 Development mode (the session must be started with AIB_DEV=1; for testing your own web app):

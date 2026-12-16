@@ -87,6 +87,7 @@ pub struct App {
     r_name: String,
     r_addr: String,
     r_token: String,
+    tunnel_edit: Option<(String, [String; 5])>,
     server_up: bool,
     show_token: bool,
     /// whose evidence the evidence page shows: None is this computer
@@ -142,6 +143,7 @@ impl App {
             r_name: String::new(),
             r_addr: String::new(),
             r_token: String::new(),
+            tunnel_edit: None,
             server_up: false,
             show_token: false,
             ev_source: None,
@@ -642,7 +644,7 @@ impl App {
                 kit::card(ui, |ui| {
                     ui.horizontal(|ui| {
                         kit::status_dot(ui, BAD, false);
-                        ui.label(RichText::new("连不上这台电脑：它的服务没开，或端口被防火墙挡住了").color(WARN));
+                        ui.label(RichText::new("连接不可用，请到「远程」查看线路状态").color(WARN));
                     });
                 });
                 continue;
@@ -901,17 +903,21 @@ impl App {
                 ui.label(RichText::new("点击下方扫描按钮，选择要配对的电脑。").color(MUTED));
             });
         }
-        let rows: Vec<(String, String, u16)> = self.remotes.iter().map(|r| (r.name.clone(), r.host.clone(), r.port)).collect();
-        for (name, host, port) in rows {
+        for r in self.remotes.clone() {
+            let managed = !r.tunnel.is_null();
+            let name = r.name;
+            let (host, port) = (r.host, r.port);
             let info = self.rinfo.get(&name).cloned();
             kit::card(ui, |ui| {
                 ui.horizontal(|ui| {
                     kit::status_dot(ui, match &info { Some(i) if i.online => GOOD, Some(_) => BAD, None => DIM }, info.as_ref().is_some_and(|i| i.online));
                     ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 182.0).max(220.0));
                         ui.spacing_mut().item_spacing.y = 3.0;
                         ui.horizontal(|ui| {
                             ui.label(bold(&name, 18.0));
                             match &info {
+                                _ if r.paused => kit::pill(ui, "已暂停", MUTED),
                                 Some(i) if i.online => {
                                     kit::pill(ui, "在线", GOOD);
                                     kit::pill(ui, &format!("{} 个会话", i.sessions.len()), if i.sessions.is_empty() { MUTED } else { ACCENT });
@@ -920,9 +926,32 @@ impl App {
                                 None => kit::pill(ui, "检查中", MUTED),
                             }
                         });
-                        ui.label(mono(format!("{host}:{port}"), 12.0).color(DIM));
+                        if managed {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("SSH · 局域网优先").size(12.0).color(MUTED));
+                                let actions: &[(&str, &str)] = if r.paused {
+                                    &[("恢复连接", "resume")]
+                                } else {
+                                    &[("重连", "reconnect"), ("暂停", "pause")]
+                                };
+                                for &(label, op) in actions {
+                                    if kit::btn_ghost(ui, label).clicked() {
+                                        self.spawn(vec!["remote".into(), "tunnel".into(), name.clone(), op.into()], vec![], label);
+                                        self.last_remote = None;
+                                    }
+                                }
+                            });
+                        } else {
+                            ui.label(mono(format!("{host}:{port}"), 12.0).color(DIM));
+                        }
                         if let Some(i) = &info {
-                            let text = if i.online { i.hello.trim_start_matches(&format!("{name}: ")).to_string() } else { "没有回应：那台电脑上的服务没开，或端口被它的防火墙挡住了".to_string() };
+                            let text = if r.paused {
+                                "恢复后将自动选择线路".to_owned()
+                            } else if i.online || managed {
+                                i.hello.trim_start_matches("Error: ").trim_start_matches(&format!("{name}: ")).to_string()
+                            } else {
+                                "连接失败，请检查网络、转发端口和远端服务".to_string()
+                            };
                             ui.add(egui::Label::new(RichText::new(text).size(12.5).color(if i.online { MUTED } else { WARN })).truncate());
                         }
                     });
@@ -930,8 +959,43 @@ impl App {
                         if kit::btn_danger(ui, "删除").clicked() {
                             remove = Some(name.clone());
                         }
+                        if kit::btn_ghost(ui, "连接设置").clicked() {
+                            let t = &r.tunnel;
+                            let field = |route: &str, key: &str| t[route][key].as_str().unwrap_or_default().to_owned();
+                            self.tunnel_edit = Some((name.clone(), [
+                                field("lan","config"), field("lan","alias"),
+                                field("wan","config"), field("wan","alias"),
+                                t["port"].as_u64().unwrap_or(7799).to_string(),
+                            ]));
+                        }
                     });
                 });
+                if let Some((device, fields)) = &mut self.tunnel_edit && *device == name {
+                    ui.separator();
+                    ui.label("两个 SSH 别名须指向同一台电脑。请使用可信配置文件的绝对路径，先核对主机指纹。");
+                    for (label, value) in ["局域网配置路径","局域网主机别名","公网配置路径","公网主机别名","远端 AIB 端口"].iter().zip(fields.iter_mut()) {
+                        ui.horizontal(|ui| {
+                            ui.add_sized([115.,24.], egui::Label::new(*label));
+                            ui.add(egui::TextEdit::singleline(value).desired_width(f32::INFINITY));
+                        });
+                    }
+                    let mut args = vec!["remote".into(), "tunnel".into(), name.clone()];
+                    let mut close = false;
+                    ui.horizontal(|ui| {
+                        if kit::btn(ui, "保存并连接").clicked() {
+                            args.extend(fields.iter().map(|v| v.trim().to_owned()));
+                        }
+                        if managed && kit::btn_ghost(ui, "恢复原地址").clicked() {
+                            args.push("off".into());
+                        }
+                        close = kit::btn_ghost(ui, "取消").clicked();
+                    });
+                    if close || args.len() > 3 { self.tunnel_edit = None; }
+                    if args.len() > 3 {
+                        self.spawn(args, vec![], "更新 SSH 连接");
+                        self.last_remote = None;
+                    }
+                }
             });
         }
         if let Some(n) = remove {

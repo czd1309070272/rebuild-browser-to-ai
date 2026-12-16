@@ -61,7 +61,7 @@ pub(super) async fn close_leftover(dir: &std::path::Path) {
 /// Windows: put aib in a job object that kills everything in it when its last handle closes.
 /// Only aib holds the handle and browsers inherit the job, so a browser never outlives aib,
 /// however aib ends (killed, crashed). Other systems: the leftover check above.
-pub(super) fn tie_children_to_us() {
+pub(crate) fn tie_children_to_us() {
     #[cfg(windows)]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
