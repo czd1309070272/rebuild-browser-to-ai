@@ -47,9 +47,9 @@ cargo build --release
 .\target\release\aib.exe --session demo stop
 ```
 
-## 轻量节点（H1）
+## 轻量节点与网关（H2）
 
-根工作区同时构建 aib 和 aib-node。轻量端当前只接受本地管道输入，运行内置离线测试页，尚未开放局域网配对。[独立构建和验证](docs/hub-h1.md) · [Hub 计划](docs/hub-plan.md)
+根工作区同时构建 aib 和 aib-node。启动器的「设备与网关」支持发现、配对、暂停、恢复及解除配对。节点仅运行内置离线测试页。[局域网试用与撤销](docs/hub-h2.md) · [独立构建和验证](docs/hub-h1.md) · [Hub 计划](docs/hub-plan.md)
 
 ## 作为 MCP 服务使用
 

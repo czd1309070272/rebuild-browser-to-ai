@@ -7,6 +7,7 @@
 /tests/*
 !/tests/run_all.py
 !/tests/node_test.py
+!/tests/gateway_test.py
 !/tests/cli_test.py
 !/tests/cli_dev_test.py
 !/tests/actiondiff_test.py

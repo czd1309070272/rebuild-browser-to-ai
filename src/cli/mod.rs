@@ -209,7 +209,7 @@ async fn request(name: &str, mut req: Value, spawn: bool, wait: Duration) -> Res
 /// background process held this command's stdout pipe, whoever reads that pipe (`aib read | head`,
 /// an AI's shell tool) would wait for it to close for as long as the browser stays open.
 #[cfg(windows)]
-fn keep_std_handles_here() {
+pub(crate) fn keep_std_handles_here() {
     use std::ffi::c_void;
     #[link(name = "kernel32")]
     unsafe extern "system" {

@@ -13,6 +13,7 @@ mod speed;
 mod kit;
 mod run;
 mod plugins;
+mod gateway;
 mod theme;
 
 fn main() -> eframe::Result {

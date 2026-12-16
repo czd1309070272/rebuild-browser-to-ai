@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 mod audit;
+mod gateway;
 use aib_runtime::cdp;
 mod cli;
 use aib_runtime::dev;
@@ -30,6 +31,9 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
+    if args.first().is_some_and(|s| s == "gateway") {
+        return gateway::run(&args[1..]).await;
+    }
     if args.first().is_some_and(|s| s == "plugin") {
         return cli::plugin::run(&args[1..]).await;
     }

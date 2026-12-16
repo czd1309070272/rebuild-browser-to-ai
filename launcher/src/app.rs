@@ -71,6 +71,7 @@ pub struct App {
     speed: crate::speed::Speed,
     tab: Tab,
     plugins: crate::plugins::Panel,
+    gateway: crate::gateway::Panel,
     sessions: Vec<Sess>,
     asked: bool,
     last_refresh: Option<Instant>,
@@ -126,6 +127,7 @@ impl App {
             speed: crate::speed::Speed::load(),
             tab: Tab::Sessions,
             plugins: Default::default(),
+            gateway: Default::default(),
             sessions: Vec::new(),
             asked: false,
             last_refresh: None,
@@ -190,7 +192,7 @@ impl App {
     fn go(&mut self, t: Tab) {
         self.tab = t;
         match t {
-            Tab::Remote => self.refresh_remotes(),
+            Tab::Remote => { self.refresh_remotes(); self.gateway.refresh(self.exe(), &self.ctx); },
             Tab::Memory => self.load_memory(),
             Tab::Audit => self.load_audit(),
             Tab::Plugins => self.plugins.refresh(self.exe(), &self.ctx),
@@ -474,7 +476,7 @@ impl eframe::App for App {
                 let n = total.to_string();
                 let items = [
                     (Tab::Sessions, Icon::Sessions, "会话", if total == 0 { None } else { Some(n.as_str()) }),
-                    (Tab::Remote, Icon::Remote, "远程", None),
+                    (Tab::Remote, Icon::Remote, "设备与网关", None),
                     (Tab::Memory, Icon::Memory, "记忆", None),
                     (Tab::Options, Icon::Options, "选项", None),
                     (Tab::Connect, Icon::Connect, "接入", None),
@@ -893,7 +895,8 @@ impl App {
     }
 
     fn remote_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "远程", "添加要控制的电脑；它们的会话在“会话”页，证据在“证据”页。");
+        kit::page_title(ui, "设备与网关", "在本机管理轻量节点，或使用原有的完整 AIB 直连。");
+        if !self.gateway.show(ui, self.exe()) { return; }
         let mut remove: Option<String> = None;
         kit::caption(ui, "我能控制的电脑");
         if self.remotes.is_empty() {

@@ -1,5 +1,6 @@
 //! H1 local pipe transport. One isolated lease, fixed local identity, no network listener.
 mod fixture;
+mod lan;
 use aib_protocol::{Action, Fault, Grant, Reply, Request, Target, VERSION, admission};
 use std::{
     collections::HashMap,
@@ -115,9 +116,17 @@ async fn serve(worker: &mut Worker) -> std::io::Result<()> {
     Ok(())
 }
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> std::io::Result<()> {
+async fn main() -> anyhow::Result<()> {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        anyhow::ensure!(
+            args.len() == 2 && args[0] == "--listen",
+            "usage: aib-node [--listen PRIVATE_IP:PORT]"
+        );
+        return lan::run(args[1].parse()?).await;
+    }
     let mut worker = Worker::default();
     let result = serve(&mut worker).await;
     worker.close().await;
-    result
+    Ok(result?)
 }

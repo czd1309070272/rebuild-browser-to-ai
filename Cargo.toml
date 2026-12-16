@@ -1,6 +1,6 @@
 [workspace]
-members = ["protocol", "runtime", "node"]
-default-members = [".", "protocol", "runtime", "node"]
+members = ["protocol", "runtime", "node", "link"]
+default-members = [".", "protocol", "runtime", "node", "link"]
 resolver = "3"
 
 [package]
@@ -9,6 +9,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+rand = "0.10"
+aib-link = { path = "link" }
+aib-protocol = { path = "protocol" }
 aib-runtime = { path = "runtime" }
 anyhow = "1.0.105"
 base64 = "0.23.1"

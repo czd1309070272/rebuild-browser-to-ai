@@ -31,7 +31,10 @@ with tempfile.TemporaryDirectory() as tmp:
             ids[name] = re.search(r"\[(\d+) ", page)[1]
         policy.write_text('{"perSecond":2}')
         with ThreadPoolExecutor(2) as pool:
-            times = sorted(pool.map(stamp, sessions * 2))
+            # A fixture stores only its most recent stamp. Serialize click/read
+            # within each session while still racing two independent daemons.
+            pairs = list(pool.map(lambda name: (stamp(name), stamp(name)), sessions))
+            times = sorted(t for pair in pairs for t in pair)
         print("shared clock", times)
         assert all(b - a >= 498 for a, b in zip(times, times[1:]))
         policy.write_text("invalid")

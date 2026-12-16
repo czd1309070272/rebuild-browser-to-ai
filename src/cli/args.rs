@@ -66,6 +66,7 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib status | aib stop [--all]   running sessions; close a session's browser
   aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--start|--install|--uninstall|--show|--regen-token]
                                   on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
+  aib gateway list | scan | start | stop | identity | pair <id> <ip:port> [name] | code|pause|resume|revoke|health|open|read|screenshot|close <id>  local fixture nodes only
   aib remote add <name> <host[:port]> <token> | discover [--json] | pair <name> <host:port> <token> [device-id] | list | remove <name> | ping <name>   the computers this one may control
   --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
 

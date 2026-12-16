@@ -154,3 +154,7 @@ Check `aib plugin capabilities` before planning. records.v1 reads visible lines 
 
 Use `aib plugin run ID --target N --file PATH --preview` before applying an authorized list. The execution device must allow the plugin, session, origin and row count in plugins/policy.json. After operator review, run `aib plugin grant ID --preview-id PREVIEW --task-id TASK` locally on that device and use the same TASK with --apply. Read back the actual selection after changes.
 When iterating on an authorized trusted selection plugin, edit a separate candidate, increment its version and use `plugin promote DIR --base DIGEST --reason TEXT`. Inspect failure reports before retrying (at most twice). Never self-approve an increased permission digest or disable and re-enable to avoid review. Never change core tests, unlock versions, or increase permissions as a workaround.
+
+## 局域网轻量节点（H2）
+
+本地执行 `aib gateway list` 查看已配对节点，`aib gateway scan` 发现候选。首次配对由节点电脑确认。获授权后使用 `aib gateway health <id>` 检查能力。目前仅能操作内置测试页，禁止将节点 ID 当作旧版 --remote 名称。超时先核对状态，不重发写入。详见 docs/hub-h2.md。
