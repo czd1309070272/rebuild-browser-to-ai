@@ -79,7 +79,14 @@ async fn send(r: &Remote, session: &str, mut req: Value, wait: Duration, registe
     let started = crate::audit::now_ms();
     let op = req["op"].as_str().unwrap_or("").to_string();
     let tool = req["name"].as_str().map(str::to_string);
-    let args = req.get("args").cloned();
+    let mut args = req.get("args").cloned();
+    if let Some(key) = req["lane"].as_str() {
+        // Tag the audit copy, not the page command's input.
+        if let Some(fields) = args.get_or_insert_with(|| json!({})).as_object_mut() {
+            fields.insert("lane".into(), json!(key));
+            fields.insert("session".into(), json!(session));
+        }
+    }
     req["session"] = json!(session);
     let result: Result<Value> = async {
         // A long-lived MCP process must observe pause, removal and route changes.
@@ -561,14 +568,15 @@ async fn handle(sock: TcpStream, token: &str) {
         "evidence_runs" | "evidence_steps" | "evidence_shot" => evidence_op(&op, &req),
         "memory_list" => memory_list_op(),
         "plugin_task" => crate::plugin::task(&req).map(|result| json!({"ok":true,"result":result})),
-        "plugin" | "plugin_catalog" | "ping" | "stop" | "call" => {
+        "plugin" | "plugin_catalog" | "ping" | "stop" | "call" | "lane_call" | "lane_stop" | "lane_plugin" | "lane_plugin_catalog" => {
             if let Some(o) = req.as_object_mut() {
                 o.remove("token");
                 o.remove("session");
                 // the folder a command was typed in belongs to the other computer
                 o.insert("cwd".into(), Value::Null);
             }
-            request(&session, req, op == "call", REMOTE_WAIT).await
+            let spawn = op == "call" || (op == "lane_call" && req["name"] == "open");
+            request(&session, req, spawn, REMOTE_WAIT).await
         }
         other => Ok(json!({"ok": false, "text": format!("unknown request {other:?}")})),
     };

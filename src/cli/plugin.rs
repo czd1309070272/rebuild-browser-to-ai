@@ -3,6 +3,12 @@ use crate::plugin::flag;
 use anyhow::Context;
 
 pub async fn run(args: &[String]) -> Result<()> {
+    if args.iter().any(|a| a == "--lane") {
+        let key = flag(args, "--lane").context("missing lane name")?;
+        anyhow::ensure!(valid_name(key) && !key.starts_with("--") && args.iter().filter(|v| *v == "--lane").count() == 1, "invalid lane");
+        anyhow::ensure!(matches!(args.first().map(String::as_str), Some("run" | "discover" | "list" | "observe"))
+            && !args.iter().any(|v| matches!(v.as_str(), "--all" | "--site")), "--lane requires a live plugin operation");
+    }
     if matches!(args.first().map(String::as_str), Some("status" | "cancel")) {
         let id = args.get(1).context("missing plugin id")?;
         let task = flag(args, "--task-id").context("missing --task-id")?;
@@ -46,7 +52,8 @@ pub async fn run(args: &[String]) -> Result<()> {
         println!("[]");
         return Ok(());
     }
-    let query = json!({"op":"plugin_catalog"});
+    let lane = flag(args, "--lane");
+    let query = lanes::route(json!({"op":"plugin_catalog"}), lane)?;
     let response = if let Some(r) = &remote {
         remote::call(r, &name, query, REPLY_WAIT).await?
     } else {
@@ -109,6 +116,7 @@ pub async fn run(args: &[String]) -> Result<()> {
         .unwrap_or_else(|| format!("{}-{}", crate::audit::now_ms(), std::process::id()));
     anyhow::ensure!(valid_name(&task), "invalid task");
     let req = json!({"op":"plugin","id":id,"task":task,"target":target,"rows":rows,"apply":apply,"digest":hash});
+    let req = lanes::route(req, lane)?;
     eprintln!("task {task}");
     let v = if let Some(r) = &remote {
         let response = remote::call(r, &name, req, REPLY_WAIT).await;

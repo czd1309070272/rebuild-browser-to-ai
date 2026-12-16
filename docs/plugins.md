@@ -7,6 +7,7 @@
 一个 ID 对应一个精确的 HTTP(S) 源，例如 `https://example.com`。路径和查询参数不参与匹配。协议、子域名或非默认端口不同就会隔离。绑定时只填源，国际化域名用浏览器的 ASCII 表示，不支持通配符。
 
 - 启动器按站点切换库存。旧版和离线导入的插件在「未绑定」里等待归属，启用后仍须先绑定。也可用 `aib plugin bind ID --site https://example.com`。同一绑定可重复执行，换站须使用新 ID。升级、回滚、卸载再安装保留原绑定和审计链。
+- 并行任务先用 `aib --session demo --lane a open URL`。在 list、discover、在线 observe、run 时保持 `--lane a`。设备策略中 session 必须精确写 `demo@a`，主页面的 `demo` 不授权命名任务。不同任务使用不同 task-id，重新预览和授权，禁止跨任务复用 grant。
 - `aib --session demo plugin list`、`discover`、`run --match` 和指定 ID 执行均以当前标签页为准。无会话时本机列表为空。管理命令 `plugin list --all`、历史和审计保留本机管理视图，不能授予页面权限。绑定不替代策略或写入授权。
 - 新 RSI 任务用 `aib --session demo plugin observe ...` 自动记录站点，远程会话加 `--remote NAME`，工作记录留在控制端。离线开发可用 `observe ID --site https://example.com ...`。已有包先明确绑定。首次观察和绑定同一事务提交，跨站信号不会合并到原工作记录。
 

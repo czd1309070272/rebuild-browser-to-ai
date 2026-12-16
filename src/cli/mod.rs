@@ -9,6 +9,7 @@
 //! Development mode (`AIB_DEV=1`) is decided when the background process starts, as for the MCP server.
 
 mod args;
+mod lanes;
 pub mod plugin;
 pub mod remote;
 
@@ -74,7 +75,7 @@ fn dev_env() -> bool {
 /// are moved behind the command when a page command follows them.
 pub fn hoist_global_options(args: Vec<String>) -> Vec<String> {
     let mut i = 0;
-    while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget" | "--remote") {
+    while i + 1 < args.len() && matches!(args[i].as_str(), "--session" | "--budget" | "--remote" | "--lane") {
         i += 2;
     }
     if i == 0 || !args.get(i).is_some_and(|c| is_command(c) || c == "plugin") {
@@ -118,6 +119,10 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         return Ok(());
     }
     let p = parse(cmd, &args[1..])?;
+    let lane = p.val.get("lane").map(String::as_str);
+    if lane.is_some() && (matches!(cmd, "serve" | "daemon" | "remote" | "status" | "help") || p.on.contains("all")) {
+        bail!("--lane is for page commands and stop only; cannot combine with --all");
+    }
     // another computer's browsers: `--remote NAME` or AIB_REMOTE (not for the commands that manage this one)
     if !matches!(cmd, "serve" | "remote" | "daemon" | "help") {
         if let Some(target) = remote::resolve(p.val.get("remote").map(String::as_str))? {
@@ -137,6 +142,12 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         "serve" => remote::serve_cmd(&p).await,
         "remote" => remote::remote_cmd(&p).await,
         "status" => status().await,
+        "stop" if lane.is_some() => {
+            let v = request(&name, lanes::route(json!({"op":"stop"}), lane)?, false, REPLY_WAIT).await?;
+            anyhow::ensure!(v["ok"] == true, "{}", v["text"]);
+            println!("{}", v["text"].as_str().unwrap_or_default());
+            Ok(())
+        }
         "stop" => stop(&name, p.on.contains("all")).await,
         _ => {
             let (tool, targs) = build(cmd, &p)?;
@@ -147,7 +158,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
             }
             let cwd = std::env::current_dir().ok().map(|c| c.to_string_lossy().into_owned());
             let wait = if tool == "steps" { STEPS_WAIT } else { REPLY_WAIT };
-            let reply = request(&name, json!({"op": "call", "name": tool, "args": targs, "cwd": cwd}), true, wait).await?;
+            let reply = request(&name, lanes::route(json!({"op": "call", "name": tool, "args": targs, "cwd": cwd}), lane)?, lane.is_none() || tool == "open", wait).await?;
             let text = reply["text"].as_str().unwrap_or("");
             if reply["ok"].as_bool() != Some(true) {
                 eprintln!("{text}");
@@ -269,7 +280,7 @@ pub(crate) async fn status_lines() -> Vec<String> {
         match request(&n, json!({"op": "ping"}), false, Duration::from_secs(5)).await {
             Ok(r) if r["ok"].as_bool() == Some(true) => out.push(format!("{n}: running ({})", r["text"].as_str().unwrap_or(""))),
             // The process is there (it took the connection) but is starting up or busy with a command
-            // and answers one request at a time: it is alive, so its file must stay, or the next
+            // and may be waiting for the primary page: its file must stay, or the next
             // command could no longer find it (a window that polls `status` would orphan sessions).
             Err(e) if e.to_string().contains("did not answer") => out.push(format!("{n}: busy (starting, or still working on a command)")),
             _ => {
@@ -329,7 +340,9 @@ pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
 }
 #[cfg(not(windows))]
 pub(crate) fn lock(path: &Path) -> Option<std::fs::File> {
-    std::fs::OpenOptions::new().write(true).create(true).open(path).ok()
+    let file = std::fs::OpenOptions::new().write(true).create(true).truncate(false).open(path).ok()?;
+    file.try_lock().ok()?;
+    Some(file)
 }
 
 async fn daemon(name: &str) -> Result<()> {
@@ -370,24 +383,30 @@ async fn daemon(name: &str) -> Result<()> {
     }
     let shots = dir.join("shots");
     let idle = Duration::from_secs(std::env::var("AIB_DAEMON_IDLE").ok().and_then(|v| v.parse().ok()).filter(|&s| s > 0).unwrap_or(IDLE_DEFAULT_S));
-    let mut runner = Runner::new().await;
+    use futures_util::{stream::FuturesUnordered, StreamExt};
+    let pool = lanes::Pool::new().await;
+    let mut jobs = FuturesUnordered::new();
     eprintln!("aib daemon {name}: listening on 127.0.0.1:{port}, closes after {} s without a command", idle.as_secs());
 
     loop {
-        let sock = match tokio::time::timeout(idle, listener.accept()).await {
-            Ok(Ok((s, _))) => s,
-            Ok(Err(_)) => continue,
-            Err(_) => break,
-        };
-        if serve_one(sock, &tok, &mut runner, &shots, name).await {
-            break;
+        tokio::select! {
+            done = jobs.next(), if !jobs.is_empty() => {
+                if done == Some(true) { break; }
+            }
+            socket = listener.accept(), if jobs.len() < 64 => {
+                if let Ok((sock, _)) = socket {
+                    jobs.push(serve_one(sock, &tok, &pool, &shots, name));
+                }
+            }
+            _ = tokio::time::sleep(idle), if jobs.is_empty() => break,
         }
     }
     // Closing the browser takes a moment: no new command may find this process meanwhile (only
     // our own file goes: a newer process may have taken the name).
     drop(listener);
     forget_state(name, &tok);
-    runner.close().await;
+    while jobs.next().await.is_some() {}
+    pool.close().await;
     Ok(())
 }
 
@@ -408,7 +427,7 @@ fn uses_cwd(tool: &str) -> bool {
 }
 
 /// One connection, one request. True when the daemon should stop.
-async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path, name: &str) -> bool {
+async fn serve_one(sock: TcpStream, tok: &str, pool: &lanes::Pool, shots: &Path, name: &str) -> bool {
     let (rd, mut wr) = sock.into_split();
     let mut lines = BufReader::new(rd).lines();
     let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await else { return false };
@@ -420,9 +439,40 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
         reply(&mut wr, json!({"ok": false, "text": "wrong token"})).await;
         return false;
     }
-    match req["op"].as_str().unwrap_or("") {
+    let op = req["op"].as_str().unwrap_or("");
+    let (lane, action) = if let Some(action) = op.strip_prefix("lane_") {
+        let Some(key) = req["lane"].as_str().filter(|key| valid_name(key)) else {
+            reply(&mut wr, json!({"ok":false,"text":"invalid lane name"})).await;
+            return false;
+        };
+        if action == "stop" {
+            let result = pool.remove(key).await;
+            reply(&mut wr, json!({"ok":result.is_ok(),"text":result.err().map(|e| e.to_string()).unwrap_or_else(||format!("lane {key} stopped"))})).await;
+            return false;
+        }
+        if !matches!(action, "call" | "plugin" | "plugin_catalog") {
+            reply(&mut wr, json!({"ok":false,"text":"unknown lane operation"})).await;
+            return false;
+        }
+        (Some(key), action)
+    } else { (None, op) };
+    let _exclusive = if uses_cwd(req["name"].as_str().unwrap_or("")) { Some(pool.directory.write().await) } else { None };
+    let _shared = if _exclusive.is_none() { Some(pool.directory.read().await) } else { None };
+    let slot = match pool.slot(lane, action == "call" && req["name"] == "open").await {
+        Ok(slot) => slot,
+        Err(e) => {
+            reply(&mut wr, json!({"ok":false,"text":e.to_string()})).await;
+            return false;
+        }
+    };
+    let mut runner = slot.lock().await;
+    let _permit = pool.permits.acquire().await.unwrap();
+    let scope = lane.map(|key| format!("{name}@{key}")).unwrap_or_else(||name.to_owned());
+    match action {
         "plugin" | "plugin_catalog" => {
-            let response = match runner.selection_plugin(name, &req).await {
+            let mut scoped = req.clone();
+            scoped["op"] = json!(action);
+            let response = match runner.selection_plugin(&scope, &scoped).await {
                 Ok(result) => json!({"ok":true,"result":result}),
                 Err(e) => json!({"ok":false,"text":format!("{e:#}")}),
             };
@@ -430,7 +480,7 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
             false
         }
         "ping" => {
-            reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" }, runner.status_text())})).await;
+            reply(&mut wr, json!({"ok": true, "text": format!("pid {}{}{}{}", std::process::id(), if crate::dev::enabled() { ", development mode" } else { "" }, runner.status_text(), pool.status())})).await;
             false
         }
         "stop" => {
@@ -463,13 +513,17 @@ Run `aib stop`, then repeat the command with AIB_DEV=1 set.",
                 reply(&mut wr, json!({"ok": false, "text": format!("cannot work in the folder the command was given in: {e}")})).await;
                 return false;
             }
-            let o = runner.run(tool, &req["args"]).await;
+            let mut o = runner.run(tool, &req["args"]).await;
+            if let Some(key) = lane { o.tag_lane(key); }
             if let Some((Some(old), _)) = before {
                 let _ = std::env::set_current_dir(old);
             }
-            let image = o.picture.as_deref().and_then(|img| save_picture(shots, name, img));
+            let image = o.picture.as_deref().and_then(|img| save_picture(shots, &scope, img));
+            // Named jobs can be released immediately on acknowledgement. Finish
+            // their evidence before replying, preserving legacy latency elsewhere.
+            if lane.is_some() { runner.after(&o).await; }
             reply(&mut wr, json!({"ok": o.ok, "text": o.text, "image": image})).await;
-            runner.after(&o).await;
+            if lane.is_none() { runner.after(&o).await; }
             false
         }
         other => {

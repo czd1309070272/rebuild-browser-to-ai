@@ -17,6 +17,7 @@
 !/tests/recover_test.py
 !/tests/tabs_test.py
 !/tests/remote_test.py
+!/tests/lanes_test.py
 !/tests/mcp_session_test.py
 !/tests/extract_test.py
 !/tests/extract.html

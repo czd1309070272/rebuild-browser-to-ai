@@ -37,6 +37,14 @@ pub struct Outcome {
     info: (String, Value, bool, u128), // for the evidence trail
 }
 
+impl Outcome {
+    pub(crate) fn tag_lane(&mut self, key: &str) {
+        if let Some(args) = self.info.1.as_object_mut() {
+            args.insert("lane".into(), json!(key));
+        }
+    }
+}
+
 /// The browser session and the side channels around it (the evidence trail).
 pub struct Runner {
     session: Option<Session>,
@@ -63,6 +71,17 @@ impl Runner {
             return crate::plugin::site::catalog(&session.plugin_origin().await?);
         }
         crate::plugin::run::execute(session, name, req).await
+    }
+
+    pub(crate) async fn fork_lane(&mut self) -> Result<Self> {
+        if self.session.is_none() {
+            let mode = if std::env::var("AIB_HEADED").is_ok_and(|v| v == "1") { Mode::Visible } else { Mode::Headless };
+            self.session = Some(Session::start(mode, None).await?);
+        }
+        let page = self.session.as_ref().unwrap().fork().await?;
+        let mut runner = Self::new().await;
+        runner.session = Some(page);
+        Ok(runner)
     }
 
     pub async fn new() -> Self {
@@ -164,7 +183,10 @@ impl Runner {
         };
         // a frozen page cannot be revived: close that browser so the next call starts clean
         // (logins live in the profile and survive)
-        if self.session.as_ref().is_some_and(|s| s.stalled()) {
+        if self.session.as_ref().is_some_and(|s| s.stalled() && s.shared()) {
+            ok = false;
+            text.push_str("\nShared page stalled. Check the last action before closing and reopening its lane.");
+        } else if self.session.as_ref().is_some_and(|s| s.stalled()) {
             if let Some(s) = self.session.take() {
                 let _ = tokio::time::timeout(Duration::from_secs(10), s.close()).await;
             }
@@ -211,7 +233,10 @@ impl Runner {
     pub async fn after(&mut self, o: &Outcome) {
         let (tool, targs, ok, ms) = &o.info;
         // where the page stands now, for a restart if it freezes (not after a call that failed)
-        if *ok && (crate::evidence::Evidence::wants(tool) || self.checkpoint.is_none()) {
+        // A named page never restarts the shared browser. Avoid collecting
+        // a redundant copy of every browser cookie for its recovery.
+        if *ok && !self.session.as_ref().is_some_and(Session::is_lane)
+            && (crate::evidence::Evidence::wants(tool) || self.checkpoint.is_none()) {
             if let Some(s) = self.session.as_ref() {
                 if let Some(cp) = s.checkpoint().await {
                     self.checkpoint = Some(cp);
@@ -394,6 +419,11 @@ async fn call(session: &mut Option<Session>, name: &str, args: &Value) -> Result
 /// down as test code (see `export_test`); the locator of the element is worked out first, because
 /// the page changes under the action.
 async fn call_one(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
+    // Dev-mode Playwright recording still belongs to the primary page only.
+    if session.as_ref().is_some_and(Session::is_lane) {
+        if name == "export_test" { return Err(anyhow!("export-test requires the primary page")); }
+        return call_inner(session, name, args).await;
+    }
     if !crate::dev::enabled() || !flow::wants(name) {
         return call_inner(session, name, args).await;
     }
@@ -431,6 +461,10 @@ sign-ins and cookies from it are not kept",
             );
         }
     }
+    let shared = session.as_ref().unwrap().shared();
+    if shared && matches!(name, "handoff" | "resume") {
+        return Err(anyhow!("stop named lanes before changing browser mode"));
+    }
     if name == "handoff" {
         let old = session.take().unwrap();
         *session = Some(old.handoff().await?);
@@ -445,7 +479,7 @@ sign-ins and cookies from it are not kept",
         let url = string_arg(args, "url")?;
         let want = if crate::sites::needs_window(&url) { Mode::Background } else { Mode::Headless };
         let cur = session.as_ref().unwrap().mode();
-        if cur != Mode::Visible && cur != want {
+        if !shared && cur != Mode::Visible && cur != want {
             let old = session.take().unwrap();
             *session = Some(old.switch_mode(want, Some(&url)).await?);
             opened = true;
@@ -765,7 +799,7 @@ Sign-ins on {host} are gone; reload or open the site to continue."
     let mut auto_opened = false;
     let mut moved_note: Option<String> = None;
     let challenged = |s: &Session| s.last.as_ref().is_some_and(|p| p.challenge.is_some());
-    if region.is_none() && !s.is_headed() && challenged(s) {
+    if !s.shared() && region.is_none() && !s.is_headed() && challenged(s) {
         if s.mode() == Mode::Headless {
             let here = s.last.as_ref().map(|p| p.url.clone()).unwrap_or_default();
             let url = intended.filter(|u| crate::sites::host_key(u).is_some()).unwrap_or(here);

@@ -30,6 +30,9 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
+    if args.iter().any(|v| v == "--lane") && !args.first().is_some_and(|a| a == "plugin" || cli::is_command(a)) {
+        bail!("--lane requires an AIB CLI page command");
+    }
     if args.first().is_some_and(|s| s == "plugin") {
         return cli::plugin::run(&args[1..]).await;
     }
@@ -140,7 +143,7 @@ async fn login(url: Option<&str>) -> Result<()> {
 Sign in to the sites you want aib to use (open more tabs if you like), then close the window.",
         s.browser.profile_dir().display()
     );
-    s.browser.wait_exit().await;
+    std::sync::Arc::get_mut(&mut s.browser).expect("exclusive login browser").wait_exit().await;
     eprintln!("aib login: window closed, sign-ins are saved.");
     Ok(())
 }

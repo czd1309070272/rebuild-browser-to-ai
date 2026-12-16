@@ -55,6 +55,12 @@ pub struct Cdp {
 }
 
 impl Cdp {
+    /// Keep the transport, event stream and request IDs shared. A slow target
+    /// must not poison the timeout flag of its siblings.
+    pub(crate) fn for_lane(&self) -> Self {
+        Self { stalled: Default::default(), ..self.clone() }
+    }
+
     pub fn stalled(&self) -> bool {
         self.stalled.load(Ordering::Relaxed)
     }
