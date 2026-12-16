@@ -22,6 +22,8 @@ mod memory;
 mod nav;
 pub mod record;
 mod shot;
+#[cfg(all(windows, target_env = "msvc"))]
+mod wgc;
 mod selection;
 mod site;
 mod tabs;

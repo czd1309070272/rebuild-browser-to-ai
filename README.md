@@ -161,6 +161,12 @@ aib login https://example.com/
 
 如果另一个 aib 进程已占用这个配置目录，会改用临时目录，并在回复里说明。`aib clear <site>` 清除一个站点，`aib clear` 清空整个配置目录。
 
+## 截图加速
+
+Windows MSVC 版在有窗口且有可用硬件显卡时优先用 Windows Graphics Capture（WGC）截取网页视口。无头模式、无可用硬件的云电脑、窗口最小化、视口模拟或捕获失败时自动走 CDP。元素截图和视觉对比仍走 CDP。首次启动捕获有开销，连续截图可复用会话。
+
+在启动会话前设置 `AIB_CAPTURE=cdp` 可强制使用 CDP，`AIB_CAPTURE_TRACE=1` 可在会话守护进程日志中查看截图后端和耗时（微秒）。Windows MSVC 构建需 C++17 和带 C++/WinRT 的 Windows SDK（已测 10.0.19041）。
+
 ## 留痕
 
 - **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%USERPROFILE%\.aib\evidence\<启动时间>-<pid>\`（`AIB_HOME` 可改根目录）。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。

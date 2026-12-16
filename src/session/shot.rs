@@ -100,9 +100,34 @@ impl Session {
         Some((bytes, w))
     }
 
+    #[cfg(all(windows, target_env = "msvc"))]
+    async fn window_shot(&self) -> Option<(Vec<u8>, f64)> {
+        const VIEW: &str = "[innerWidth,innerHeight,devicePixelRatio,document.visibilityState,location.href,scrollX,scrollY,performance.timeOrigin]";
+        let view = self.eval(VIEW).await.ok()?;
+        if view[3] != "visible" { return None; }
+        let (w, h, scale) = (view[0].as_f64()?, view[1].as_f64()?, view[2].as_f64()?);
+        let pid = self.browser.process_id()?;
+        let jpeg = wgc::capture(pid, (w * scale).round() as i32, (h * scale).round() as i32).await?;
+        if self.eval(VIEW).await.ok()? != view { return None; }
+        Some((jpeg, w))
+    }
+
     /// JPEG of the current viewport and the CSS viewport width it was taken at.
     pub async fn screenshot(&self) -> Option<(Vec<u8>, f64)> {
         use base64::Engine;
+        let started = Instant::now();
+        let trace = |backend: &str| {
+            if std::env::var_os("AIB_CAPTURE_TRACE").is_some() {
+                eprintln!("viewport backend={backend} elapsed_us={}", started.elapsed().as_micros());
+            }
+        };
+        #[cfg(all(windows, target_env = "msvc"))]
+        if self.mode != Mode::Headless && self.emu.viewport.is_none() && wgc::available() {
+            if let Some(shot) = self.window_shot().await {
+                trace("wgc");
+                return Some(shot);
+            }
+        }
         let vw = self.eval("innerWidth").await.ok().and_then(|v| v.as_f64()).unwrap_or(1280.0);
         let r = self
             .cdp()
@@ -111,6 +136,7 @@ impl Session {
             .ok()?;
         let v: Value = serde_json::from_str(r.get()).ok()?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(v["data"].as_str()?).ok()?;
+        trace("cdp");
         Some((bytes, vw))
     }
 

@@ -148,12 +148,21 @@ impl Cdp {
             .map_err(|_| anyhow!("ws writer closed"))?;
         // A frozen page, a blocking dialog or a stuck renderer never answers: fail instead of
         // leaving the caller waiting forever.
-        match tokio::time::timeout(SEND_TIMEOUT, orx).await {
+        // A compositor timeout is not proof that the page renderer is dead.
+        let capture = method == "Page.captureScreenshot";
+        let limit = if capture && msg["params"].get("clip").is_none()
+            && msg["params"]["captureBeyondViewport"] != true {
+            Duration::from_secs(5)
+        } else {
+            SEND_TIMEOUT
+        };
+        match tokio::time::timeout(limit, orx).await {
             Ok(Ok(Ok(r))) => Ok(r),
             Ok(Ok(Err(e))) => bail!("{method}: {e}"),
             Ok(Err(_)) => bail!("{method}: dropped"),
             Err(_) => {
                 self.pending.lock().unwrap().remove(&id);
+                if capture { bail!("screenshot timed out after {} s", limit.as_secs()); }
                 self.stalled.store(true, Ordering::Relaxed);
                 bail!(
                     "{method}: the browser did not answer within {} s (the page may be frozen or blocked by a dialog)",
@@ -163,4 +172,20 @@ impl Cdp {
         }
     }
 
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn screenshot_timeout_does_not_poison_transport() {
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let cdp = Cdp { tx, next_id: Default::default(), pending: Default::default(),
+            events: broadcast::channel(1).0, stalled: Default::default() };
+        let err = cdp.send("Page.captureScreenshot", json!({}), Some("test")).await.unwrap_err();
+        assert!(err.to_string().contains("screenshot timed out"));
+        assert!(!cdp.stalled());
+        assert!(cdp.pending.lock().unwrap().is_empty());
+    }
 }

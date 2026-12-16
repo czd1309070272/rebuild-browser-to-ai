@@ -48,6 +48,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 .
 ├── AGENTS.md / README.md           改动约定与使用入口
 ├── Cargo.toml / Cargo.lock         主程序依赖
+├── build.rs                        Windows MSVC 构建 WGC 桥接代码
 ├── .cargo/config.toml              默认构建并行度
 ├── .github/workflows/ci.yml        Windows 单元测试、浏览器回归、启动器构建
 ├── config/chrome-launch.json       浏览器启动配置及编译内置默认值来源
@@ -68,6 +69,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 │   │   ├── launch.rs / tabs.rs / nav.rs       生命周期、标签页、导航
 │   │   ├── input.rs / js.rs / locator.rs      控件交互与定位
 │   │   ├── wait.rs / waitfor.rs / check.rs    稳定等待、条件和断言
+│   │   ├── wgc.rs / wgc.cpp                   截图线程、窗口定位、硬件捕获及 JPEG 编码
 │   │   └── shot.rs / media.rs / memory.rs     截图、媒体、站点记忆
 │   ├── reform/
 │   │   ├── snapshot.rs / tree.rs / walk.rs    快照解析和遍历
@@ -108,7 +110,13 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 实机验证时使用独立 AIB_HOME 和 SSH 配置副本，先确认局域网，再只对副本模拟局域网不可用，结束该测试隧道的 SSH 子进程。核对公网接管、原会话回读、公网断线重连、局域网回切及暂停后停止连接。
 
+### 视口截图
+
+`shot.rs` 在 Windows MSVC 有窗口模式下检查页面可见性和视口。WGC 工作线程按 Chrome 子进程 PID 定位唯一窗口，核对渲染区尺寸，只返回网页区域。DXGI 排除软件、远程和常见虚拟适配器，再尝试创建硬件 D3D11 设备。初始化失败则该进程后续直接用 CDP。单次窗口不匹配、黑帧或超时仅回退当次。捕获会话空闲 750 ms 后释放，连续请求丢弃请求前的帧。CDP 普通视口截图超时为 5 秒，截图超时单独报错，保留会话。
+
 ## 验证与清理
+
+`capture_test` 覆盖无头、Windows 自动选择及强制 CDP。在带硬件显卡的交互桌面设置 `AIB_EXPECT_WGC=1` 可严格检查 WGC 命中。
 
 插件运行策略位于 `AIB_HOME/plugins/policy.json`。`store/audit.rs` 为 `plugins/registry.sqlite` 创建查询索引和已验证链头缓存。全套回归包含 3 项 CLI 基线冒烟测试。插件 M0 的独立基线可用 `python -B tests/plugin_baseline.py target-dev/release/aib.exe 200` 复测。合成多选框保留一个原选项，逐条调用 CLI，检查总数和零提交。开发机首轮 40.75 秒，仅供同条件对照。用 [权限探针](../scripts/check-aib-access.ps1) 的 `-ProtectedFiles` 指定待保护文件。当前仓库对开发身份可写，探针按预期拒绝认定为受保护安装。正式部署需另设受限身份，再验证父目录和服务配置。
 

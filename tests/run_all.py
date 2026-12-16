@@ -14,7 +14,7 @@ ROOT = os.path.dirname(HERE)
 SUITES = [
     "speed_test", "plugin_verifier", "plugin_evolution", "plugin_journey", "plugin_sdk", "plugin_test", "plugin_audit_test", "plugin_baseline",
     "cli_test", "cli_dev_test", "actiondiff_test", "forms_test", "fold_test",
-    "gaps_test", "generic_test", "scroll_rows_test", "recover_test", "tabs_test", "remote_test", "mcp_session_test", "extract_test", "ads_test", "memory_test",
+    "gaps_test", "generic_test", "scroll_rows_test", "recover_test", "tabs_test", "capture_test", "remote_test", "mcp_session_test", "extract_test", "ads_test", "memory_test",
 ]
 
 

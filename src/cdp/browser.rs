@@ -389,6 +389,11 @@ impl Browser {
         let _ = self.child.wait().await;
     }
 
+    #[cfg(all(windows, target_env = "msvc"))]
+    pub(crate) fn process_id(&self) -> Option<u32> {
+        self.child.id()
+    }
+
     pub fn persistent(&self) -> bool {
         self.profile.persistent
     }
