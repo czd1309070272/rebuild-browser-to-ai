@@ -39,3 +39,12 @@ CREATE TABLE IF NOT EXISTS events(
  space text NOT NULL, actor text NOT NULL, action text NOT NULL, target text NOT NULL,
  created timestamptz NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS operations(
+ space text NOT NULL, actor text NOT NULL,id text NOT NULL, device text NOT NULL,action text NOT NULL,status text NOT NULL,
+ PRIMARY KEY(space,actor,id)
+);
+CREATE TABLE IF NOT EXISTS leases(
+ space text NOT NULL,device text NOT NULL,actor text NOT NULL,until_ts timestamptz NOT NULL,
+ PRIMARY KEY(space,device)
+);
+UPDATE operations SET status='unknown' WHERE status='pending';

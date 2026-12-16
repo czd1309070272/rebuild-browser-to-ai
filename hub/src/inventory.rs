@@ -46,35 +46,38 @@ struct Device {
 }
 async fn link(db: Db, space: String, id: String, digest: String, mut socket: WebSocket) {
     let epoch = key();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<crate::actions::Task>(1);
     let mut first = true;
-    while let Ok(Some(Ok(Message::Text(data)))) =
-        tokio::time::timeout(Duration::from_secs(25), socket.recv()).await
-    {
-        let Ok(list) = serde_json::from_str::<Vec<Device>>(&data) else {
-            break;
-        };
-        if list.len() > 500 || list.iter().any(|d| !valid(&d.id) || d.label.len() > 192) {
-            break;
-        }
-        if report(
-            &mut *db.lock().await,
-            &space,
-            &id,
-            &epoch,
-            &digest,
-            first,
-            list,
-        )
-        .await
-        .is_err()
-        {
-            break;
-        }
-        first = false;
-        if socket.send(Message::Text("ok".into())).await.is_err() {
-            break;
+    let mut pending: Option<crate::actions::Task> = None;
+    loop {
+        tokio::select! {
+            incoming=socket.recv()=>{
+                let Some(Ok(Message::Text(data)))=incoming else{break};
+                if let Ok(list)=serde_json::from_str::<Vec<Device>>(&data){
+                    if list.len()>500||list.iter().any(|d|!valid(&d.id)||d.label.len()>192){break}
+                    if report(&mut *db.lock().await,&space,&id,&epoch,&digest,first,list).await.is_err(){break}
+                    if first{crate::actions::ROUTES.lock().await.insert(epoch.clone(),tx.clone());first=false;}
+                    if socket.send(Message::Text("ok".into())).await.is_err(){break}
+                }else{
+                    let Some(task)=pending.take() else{break};
+                    let Ok(reply)=serde_json::from_str::<Value>(&data) else{break};
+                    if reply["id"]!=task.body["id"]{break}
+                    let _=task.done.send(reply);
+                }
+            }
+            Some(task)=rx.recv(),if pending.is_none()=>{
+                if task.done.is_closed(){continue}
+                let d=task.body["device"].as_str().unwrap_or_default();
+                let a=task.body["actor"].as_str().unwrap_or_default();
+                let allowed=db.lock().await.query_opt("SELECT 1 FROM grants x JOIN gateways g ON g.space=x.space JOIN devices d ON d.id=x.device AND d.space=x.space AND d.gateway=g.id WHERE x.space=$1 AND x.actor=$2 AND x.device=$3 AND x.expires>now() AND g.epoch=$4 AND d.present AND d.shared",&[&space,&a,&d,&epoch]).await;
+                if !matches!(allowed,Ok(Some(_))){let _=task.done.send(json!({"ok":false}));continue}
+                if socket.send(Message::Text(task.body.to_string().into())).await.is_err(){break}
+                pending=Some(task);
+            }
+            _=tokio::time::sleep(Duration::from_secs(25))=>break,
         }
     }
+    crate::actions::ROUTES.lock().await.remove(&epoch);
     let _ = db
         .lock()
         .await

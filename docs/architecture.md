@@ -48,8 +48,9 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 .
 ├── AGENTS.md / README.md           改动约定与使用入口
 ├── Cargo.toml / Cargo.lock         工作区依赖
+├── hub/src/actions.rs             设备租约、请求状态和授权派发
 ├── hub/                            独立服务端、schema.sql、Vue 管理台与 Compose
-├── src/gateway_hub.rs              一次性注册、共享清单与出站心跳
+├── src/gateway_hub.rs              一次性注册、共享清单、出站心跳和受限操作转发
 ├── protocol/                       Hub 消息与授权检查
 ├── runtime/Cargo.toml              共享运行库，入口 src/runtime.rs
 ├── node/                           管道、局域网服务与内置页面

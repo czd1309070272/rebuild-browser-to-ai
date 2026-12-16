@@ -77,6 +77,17 @@ def verify(addr,admins,base):
         send(first,["b"])
         assert not api(agent)["devices"] and not api(admin)["grants"]
         assert agent not in json.dumps(api(admin)["events"])
+        # Simulate losing a gateway after dispatch but before the operation reply.
+        from concurrent.futures import ThreadPoolExecutor
+        api(admin,"manage",op="grant",actor="test",device="c")
+        request=dict(id="uncertain",action="open",device="c")
+        with ThreadPoolExecutor(1) as pool:
+            pending=pool.submit(api,agent,"execute",**request)
+            assert json.loads(second.recv(timeout=5))["id"]=="uncertain"
+            second.close()
+            assert pending.result(timeout=6)["status"]=="unknown"
+        duplicate=api(agent,"execute",**request)
+        assert duplicate["duplicate"] and duplicate["status"]=="unknown"
         if os.environ.get("AIB_HUB_SCREEN"):
             from playwright.sync_api import sync_playwright
             with sync_playwright() as pw:

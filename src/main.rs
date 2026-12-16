@@ -31,6 +31,7 @@ fn main() -> Result<()> {
 #[tokio::main]
 async fn run() -> Result<()> {
     let args: Vec<String> = cli::hoist_global_options(std::env::args().skip(1).collect());
+    if args.first().is_some_and(|s| s == "hub") { return gateway::hub::agent(&args[1..]).await; }
     if args.first().is_some_and(|s| s == "gateway") {
         return gateway::run(&args[1..]).await;
     }

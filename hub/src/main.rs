@@ -17,6 +17,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Mutex;
 use tokio_postgres::{Client, NoTls};
 use tower_http::services::ServeDir;
+mod actions;
 mod admin;
 mod inventory;
 type Db = Arc<Mutex<Client>>;
@@ -86,6 +87,7 @@ async fn main() -> Result<()> {
     bootstrap.commit().await?;
     db.execute("UPDATE gateways SET epoch=NULL", &[]).await?;
     let app = Router::new()
+        .route("/api/execute", post(actions::execute))
         .route("/api/overview", get(inventory::overview))
         .route("/api/manage", post(admin::manage))
         .route("/api/register", post(admin::register))

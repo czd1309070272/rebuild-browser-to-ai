@@ -34,3 +34,15 @@ python hub/tests/acceptance.py target-dev/release/aib-hub.exe target-dev/release
 ```
 
 测试只启动回环临时数据库和独立 AIB_HOME。手工运行后端时从 hub 目录启动并设置 DATABASE_URL 和 AIB_HUB_ADMINS。不要用现有业务数据库做测试。H3 已验证两个模拟网关、三个设备、两个工作区和一个实际 AIB 网关，网页经 Edge 检查。Docker 引擎未启动，仅静态检查了 Compose。
+
+## H4 · 受限操作与状态回查
+
+对已授权的 Agent 进程设置 AIB_HUB_URL 和 AIB_HUB_TOKEN，不将令牌写进命令行。使用 `aib hub list` 查看可用设备。使用 `aib hub <动作> <设备 ID> <请求 ID>` 调用内置测试页。动作包括 health、open、read、screenshot、close 和 status。网关本机与已共享节点使用同一设备目录。只支持内置夹具，不接受网址或脚本。
+
+请求 ID 由客户端生成，建议 UUID。对同设备同操作重复使用相同 ID 只返回状态，换参数会拒绝。完成状态为 completed。pending 和 unknown 不表示操作未发生。先用 status 原 ID 查询，切勿改 ID 自动重放。Hub 不保存页面内容或图片，查询返回执行状态，不返回原页面。每个设备提供一个测试会话，操作租约 10 分钟。重连后节点保留的会话可回读，网关本机的临时页面可能已关闭。授权在请求接收、转发和返回阶段核对。单实例配置不支持离线排队。
+
+```powershell
+python hub/tests/routing.py target-dev/release/aib.exe
+```
+
+本机和双机局域网试点通过。实际节点的打开、重复请求、冲突请求、读取和 PNG 共 2.13 秒，单次样本不代表稳定吞吐量。网关重连后读取原节点成功。模拟派发后断线验证 unknown 与重复查询，撤销后不可读。另经现有 SSH 回环转发试验了外部传输，未对公网发布服务。独立公网 HTTPS/WSS 验收留待提供入口。

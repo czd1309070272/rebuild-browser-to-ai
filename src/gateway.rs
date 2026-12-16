@@ -1,6 +1,6 @@
 //! Separate registry from legacy remotes. Only health is retried across addresses.
 #[path = "gateway_hub.rs"]
-mod hub;
+pub(crate) mod hub;
 #[path = "gateway_watch.rs"]
 mod watch;
 use aib_link::{Answer, Identity, Message, discovery, exchange, lan, pair_code, valid_pin};
@@ -45,6 +45,22 @@ fn get(id: &str) -> Result<Row> {
 async fn request(me: &Identity, row: &Row, action: Action) -> Result<String> {
     ensure!(!row.paused, "node paused");
     let id = format!("{:032x}", rand::random::<u128>());
+    request_id(
+        me,
+        row,
+        action,
+        id,
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64 + 60_000,
+    )
+    .await
+}
+async fn request_id(
+    me: &Identity,
+    row: &Row,
+    action: Action,
+    id: String,
+    deadline_ms: u64,
+) -> Result<String> {
     let target = Target {
         workspace: "local".into(),
         actor: "operator".into(),
@@ -58,7 +74,7 @@ async fn request(me: &Identity, row: &Row, action: Action) -> Result<String> {
         site: "fixture".into(),
         id: id.clone(),
         version: VERSION,
-        deadline_ms: SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64 + 60_000,
+        deadline_ms,
     };
     let Answer::Reply(reply) = exchange(me, row.address, &row.id, &Message::Run(req)).await? else {
         bail!("node denied request")

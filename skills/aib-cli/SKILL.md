@@ -159,3 +159,4 @@ When iterating on an authorized trusted selection plugin, edit a separate candid
 
 本地执行 `aib gateway list` 查看已配对节点，`aib gateway scan` 发现候选。首次配对由节点电脑确认。获授权后使用 `aib gateway health <id>` 检查能力。目前仅能操作内置测试页，禁止将节点 ID 当作旧版 --remote 名称。超时先核对状态，不重发写入。详见 docs/hub-h2.md。
 Hub 工作区成员身份和设备共享范围见 hub/README.md。加入、退出和共享需要用户授权，注册码经标准输入传递，不得写进命令、日志或仓库。
+仅对已授权的隔离测试页使用 aib hub list 和 aib hub <动作> <设备 ID> <请求 ID>。连接中断用 status 和原请求 ID 查状态，不自动再发操作。
