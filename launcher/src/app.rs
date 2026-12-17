@@ -53,6 +53,9 @@ struct Discovered {
 }
 
 enum Msg {
+    Runs(u64, Result<Vec<EvDir>, String>),
+    Steps(u64, Result<Vec<Step>, String>),
+    Shot(PathBuf, bool),
     Paired,
     Scan(Result<Vec<Discovered>, String>),
     Sessions(Vec<Sess>),
@@ -88,11 +91,15 @@ pub struct App {
     r_name: String,
     r_addr: String,
     r_token: String,
+    proxy_fields: [String; 6],
     tunnel_edit: Option<(String, [String; 5])>,
     server_up: bool,
     show_token: bool,
     /// whose evidence the evidence page shows: None is this computer
     ev_source: Option<String>,
+    ev_epoch: u64,
+    ev_loading: bool,
+    pending_shots: std::collections::HashSet<PathBuf>,
     /// where a new session is started: None is this computer
     new_target: Option<String>,
     /// computers being asked right now (one question at a time each)
@@ -145,10 +152,14 @@ impl App {
             r_name: String::new(),
             r_addr: String::new(),
             r_token: String::new(),
+            proxy_fields: Default::default(),
             tunnel_edit: None,
             server_up: false,
             show_token: false,
             ev_source: None,
+            ev_epoch: 0,
+            ev_loading: false,
+            pending_shots: Default::default(),
             new_target: None,
             rbusy: Default::default(),
             skill_note: String::new(),
@@ -180,11 +191,8 @@ impl App {
         }
         if let Some(r) = std::env::var("AIB_LAUNCHER_RUN").ok().and_then(|v| v.parse::<usize>().ok()) {
             // development aid: open the evidence page on this run (0 = newest)
+            app.dir_sel = Some(r);
             app.load_evidence();
-            if r < app.dirs.len() {
-                app.dir_sel = Some(r);
-                app.load_steps();
-            }
         }
         app.remotes = files::remotes();
         app.refresh();
@@ -230,7 +238,7 @@ impl App {
             let a: Vec<&str> = args.iter().map(String::as_str).collect();
             let (ok, out) = run::aib(&exe, &a, &env);
             let first = out.lines().next().unwrap_or("").chars().take(160).collect::<String>();
-            if ok && (a.starts_with(&["remote", "pair"]) || a.starts_with(&["remote", "pair-trusted"])) {
+            if ok && (a.starts_with(&["remote", "proxy"]) || a.starts_with(&["remote", "pair"]) || a.starts_with(&["remote", "pair-trusted"])) {
                 let _ = tx.send(Msg::Paired);
             }
             let _ = tx.send(Msg::Note(if ok { format!("{what}：完成") } else { format!("{what}：失败 {first}") }));
@@ -268,7 +276,33 @@ impl App {
                     self.rbusy.remove(&name);
                     self.rinfo.insert(name, info);
                 }
+                Msg::Runs(epoch, result) if epoch == self.ev_epoch => {
+                    self.ev_loading = false;
+                    match result {
+                        Ok(dirs) => {
+                            self.dirs = dirs;
+                            self.select_run();
+                        }
+                        Err(e) => self.say(format!("读取远程证据失败：{e}")),
+                    }
+                }
+                Msg::Steps(epoch, result) if epoch == self.ev_epoch => {
+                    self.ev_loading = false;
+                    match result {
+                        Ok(steps) => {
+                            self.steps = steps;
+                            self.step_sel = self.steps.len().checked_sub(1);
+                        }
+                        Err(e) => self.say(format!("读取远程步骤失败：{e}")),
+                    }
+                }
+                Msg::Runs(..) | Msg::Steps(..) => {} // device or run changed
+                Msg::Shot(path, ok) => {
+                    self.pending_shots.remove(&path);
+                    if !ok { self.textures.insert(path, None); }
+                }
                 Msg::Paired => {
+                    self.proxy_fields = Default::default();
                     self.selected = None;
                     self.r_addr.clear();
                     self.r_name.clear();
@@ -360,17 +394,28 @@ impl App {
     }
 
     fn load_evidence(&mut self) {
-        self.dirs = match self.ev_source.clone() {
-            None => files::evidence_dirs(),
-            Some(name) => match self.remotes.iter().find(|r| r.name == name).map(files::remote_runs) {
-                Some(Ok(d)) => d,
-                Some(Err(e)) => {
-                    self.say(format!("读取 {name} 的证据失败：{e}"));
-                    Vec::new()
-                }
-                None => Vec::new(),
-            },
-        };
+        self.remotes = files::remotes();
+        self.ev_epoch += 1;
+        self.ev_loading = false;
+        self.steps.clear();
+        self.step_sel = None;
+        self.textures.retain(|_, t| t.is_some());
+        if let Some(name) = &self.ev_source {
+            self.dirs.clear();
+            let Some(r) = self.remotes.iter().find(|r| &r.name == name).cloned() else { return };
+            let (tx, ctx, epoch) = (self.tx.clone(), self.ctx.clone(), self.ev_epoch);
+            self.ev_loading = true;
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Runs(epoch, files::remote_runs(&r)));
+                ctx.request_repaint();
+            });
+        } else {
+            self.dirs = files::evidence_dirs();
+            self.select_run();
+        }
+    }
+
+    fn select_run(&mut self) {
         if self.dir_sel.is_none_or(|i| i >= self.dirs.len()) {
             self.dir_sel = if self.dirs.is_empty() { None } else { Some(0) };
         }
@@ -378,17 +423,39 @@ impl App {
     }
 
     fn load_steps(&mut self) {
-        self.steps = match (self.ev_source.clone(), self.dir_sel.and_then(|i| self.dirs.get(i))) {
-            (None, Some(d)) => files::steps(&d.path),
-            (Some(name), Some(d)) => self.remotes.iter().find(|r| r.name == name).and_then(|r| files::remote_steps(r, &d.name).ok()).unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        self.step_sel = if self.steps.is_empty() { None } else { Some(self.steps.len() - 1) };
+        self.ev_epoch += 1;
+        self.ev_loading = false;
+        self.steps.clear();
+        self.step_sel = None;
+        let Some(d) = self.dir_sel.and_then(|i| self.dirs.get(i)) else { return };
+        if let Some(name) = &self.ev_source {
+            let Some(r) = self.remotes.iter().find(|r| &r.name == name).cloned() else { return };
+            let (tx, ctx, epoch, run) = (self.tx.clone(), self.ctx.clone(), self.ev_epoch, d.name.clone());
+            self.ev_loading = true;
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Steps(epoch, files::remote_steps(&r, &run)));
+                ctx.request_repaint();
+            });
+        } else {
+            self.steps = files::steps(&d.path);
+            self.step_sel = self.steps.len().checked_sub(1);
+        }
     }
 
     fn texture(&mut self, path: &PathBuf) -> Option<egui::TextureHandle> {
         if !self.textures.contains_key(path) {
-            files::ensure_remote_shot(path, &self.remotes);
+            if self.pending_shots.contains(path) { return None }
+            if self.ev_source.is_some() && !path.exists() {
+                self.pending_shots.insert(path.clone());
+                let (tx, ctx, p, remotes) = (self.tx.clone(), self.ctx.clone(), path.clone(), self.remotes.clone());
+                std::thread::spawn(move || {
+                    files::ensure_remote_shot(&p, &remotes);
+                    let ok = p.exists();
+                    let _ = tx.send(Msg::Shot(p, ok));
+                    ctx.request_repaint();
+                });
+                return None;
+            }
             let tex = std::fs::read(path).ok().and_then(|b| image::load_from_memory(&b).ok()).map(|img| {
                 let rgba = img.to_rgba8();
                 let size = [rgba.width() as usize, rgba.height() as usize];
@@ -641,6 +708,7 @@ impl App {
             if sess.is_empty() && *online {
                 continue;
             }
+            let readonly = self.remotes.iter().any(|r| r.name == *rname && r.tunnel.get("proxy").is_some());
             kit::caption(ui, &format!("{rname}（远程）"));
             if !*online {
                 kit::card(ui, |ui| {
@@ -674,6 +742,10 @@ impl App {
                             }
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if readonly {
+                                kit::pill(ui, "SSH 只读", MUTED);
+                                return;
+                            }
                             if kit::btn_danger(ui, "关闭").clicked() {
                                 r_stop = Some((rname.clone(), s.name.clone()));
                             }
@@ -711,6 +783,7 @@ impl App {
                                 self.new_target = None;
                             }
                             for (n, online, _) in &others {
+                                if self.remotes.iter().any(|r| &r.name == n && r.tunnel.get("proxy").is_some()) { continue }
                                 if *online && ui.selectable_label(self.new_target.as_deref() == Some(n.as_str()), n).clicked() {
                                     self.new_target = Some(n.clone());
                                 }
@@ -907,7 +980,8 @@ impl App {
             });
         }
         for r in self.remotes.clone() {
-            let managed = !r.tunnel.is_null();
+            let proxy = r.tunnel.get("proxy").is_some();
+            let managed = !r.tunnel.is_null() && !proxy;
             let name = r.name;
             let (host, port) = (r.host, r.port);
             let info = self.rinfo.get(&name).cloned();
@@ -929,7 +1003,9 @@ impl App {
                                 None => kit::pill(ui, "检查中", MUTED),
                             }
                         });
-                        if managed {
+                        if proxy {
+                            ui.label(RichText::new(format!("SSH 代理 · 只读 · {host}")).size(13.0).color(MUTED));
+                        } else if managed {
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new("SSH · 局域网优先").size(12.0).color(MUTED));
                                 let actions: &[(&str, &str)] = if r.paused {
@@ -962,7 +1038,12 @@ impl App {
                         if kit::btn_danger(ui, "删除").clicked() {
                             remove = Some(name.clone());
                         }
-                        if kit::btn_ghost(ui, "连接设置").clicked() {
+                        if proxy && kit::btn_ghost(ui, "查看证据").clicked() {
+                            self.ev_source = Some(name.clone());
+                            self.dir_sel = None;
+                            self.go(Tab::Evidence);
+                        }
+                        if !proxy && kit::btn_ghost(ui, "连接设置").clicked() {
                             let t = &r.tunnel;
                             let field = |route: &str, key: &str| t[route][key].as_str().unwrap_or_default().to_owned();
                             self.tunnel_edit = Some((name.clone(), [
@@ -1005,6 +1086,19 @@ impl App {
             self.spawn(vec!["remote".into(), "remove".into(), n.clone()], vec![], &format!("删除 {n}"));
             self.last_remote = None;
         }
+        kit::card(ui, |ui| {
+            ui.collapsing("添加 SSH 只读代理", |ui| {
+                ui.label("使用远端 Windows 上已配对的 AIB 查看会话、证据和记忆。请先核对 SSH 主机指纹。");
+                for (label, field) in ["本机设备名", "可信 SSH 配置文件绝对路径", "SSH 主机别名", "云端已配对的设备名", "云端 aib.exe 绝对路径", "云端客户端 AIB_HOME"].iter().zip(&mut self.proxy_fields) {
+                    ui.add(egui::TextEdit::singleline(field).hint_text(*label).desired_width(f32::INFINITY));
+                }
+                if self.proxy_fields.iter().all(|s| !s.trim().is_empty()) && kit::btn_primary(ui, "验证并添加").clicked() {
+                    let mut args = vec!["remote".into(), "proxy".into()];
+                    args.extend(self.proxy_fields.iter().map(|s| s.trim().to_owned()));
+                    self.spawn(args, vec![], "添加 SSH 只读代理");
+                }
+            });
+        });
         let mut trusted_pair = None;
         kit::card(ui, |ui| {
             ui.add_enabled_ui(!self.scanning, |ui| {
@@ -1320,7 +1414,7 @@ impl App {
     }
 
     fn evidence_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "证据", if self.ev_source.is_some() { "每步改变页面的操作，那台电脑上的 aib 都存了截图和日志，这里按需取来看；AI 看不到。" } else { "每步改变页面的操作，aib 都在本机存了截图和日志；AI 看不到。" });
+        kit::page_title(ui, "证据", if self.ev_source.is_some() { "操作记录保存在远端，选中步骤后下载截图并缓存在本机。" } else { "开启证据记录后，可在此查看本机的操作步骤和截图。" });
         let mut pick_dir: Option<usize> = None;
         let mut pick_step: Option<usize> = None;
         let mut reload = false;
@@ -1365,6 +1459,10 @@ impl App {
         }
         if reload {
             self.load_evidence();
+        }
+        if self.ev_loading {
+            ui.horizontal(|ui| { ui.spinner(); ui.label("正在读取远程证据…"); });
+            return;
         }
         if self.dirs.is_empty() {
             kit::card(ui, |ui| {
@@ -1429,6 +1527,10 @@ impl App {
                                     if kit::btn_ghost(ui, "用图片查看器打开").clicked() {
                                         run::open_file(p);
                                     }
+                                }
+                                (Some(p), None) if self.pending_shots.contains(p) => {
+                                    ui.spinner();
+                                    ui.label("正在下载截图…");
                                 }
                                 (Some(_), None) => {
                                     ui.label(RichText::new("（图片读不出来）").color(MUTED));

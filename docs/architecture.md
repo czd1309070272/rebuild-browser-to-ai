@@ -99,6 +99,7 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 | 文本缺行、控件未识别、表格错误 | reform 的 walk、widgets、fold、tabulate | generic_test、fold_test、extract_test |
 | 选择器、输入、编号或动作差分异常 | session 的 input、wait，reform 的 choices，mcp 的 render | forms_test、actiondiff_test、gaps_test |
 | 会话、切换标签或冻结恢复 | cli/mod、session 的 launch 和 tabs、mcp/flow | cli_test、tabs_test、recover_test、mcp_session_test |
+| Windows SSH 只读代理 | src/cli/remote/proxy.rs 通过固定 PowerShell 命令调用远端已配对 CLI，启动器通过 files.rs 和 app.rs 异步读取证据 | proxy_limits、remote_test、实机截图回读 |
 | 远程连接、目标选择 | cli/remote、discovery、launcher 的 run 和 app | remote_test，真实 mDNS 需另测 |
 | 启动器安装的说明过期 | skills 原文和 launcher/src/files.rs 的 include_str! | 重新构建启动器，核对安装副本 |
 
@@ -123,6 +124,10 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 ### 视口截图
 
 `shot.rs` 在 Windows MSVC 有窗口模式下检查页面可见性和视口。WGC 工作线程按 Chrome 子进程 PID 定位唯一窗口，核对渲染区尺寸，只返回网页区域。DXGI 排除软件、远程和常见虚拟适配器，再尝试创建硬件 D3D11 设备。初始化失败则该进程后续直接用 CDP。单次窗口不匹配、黑帧或超时仅回退当次。捕获会话空闲 750 ms 后释放，连续请求丢弃请求前的帧。CDP 普通视口截图超时为 5 秒，截图超时单独报错，保留会话。
+
+### 证据回看
+
+`src/cli/history.rs` 在启动 daemon 前处理 evidence list/get。本机复用 remote::evidence_op，远程沿用 evidence_runs、evidence_steps、evidence_shot。任务 ID 为启动秒数-PID，图片 ID 由任务 ID、冒号和 JPEG 文件主名组成。目录层仅输出摘要，步骤层过滤掉原始参数和 URL。命令与启动器读取同一目录，保留期与 evidence.rs 一致。MCP 的 evidence 仍只管理记录开关。回归见 history 单测与 remote_test。
 
 ## 验证与清理
 

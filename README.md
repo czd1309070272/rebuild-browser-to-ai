@@ -175,7 +175,8 @@ Windows MSVC 版在有窗口且有可用硬件显卡时优先用 Windows Graphic
 
 ## 留痕
 
-- **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%USERPROFILE%\.aib\evidence\<启动时间>-<pid>\`（`AIB_HOME` 可改根目录）。这些不会发给 AI；输入的文本从不记录，只记长度。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。
+- **回看证据。** `aib evidence list` 按启动时间倒序返回最近 40 个有记录的任务（一次浏览器运行对应一个任务，可能包含多条指令）。`aib evidence list <任务ID>` 按步骤列出有图的记录，跳过未截图的步骤，超大日志只读最近 2000 行。两层均返回 JSON，不含图片、网址或输入参数。用 `aib evidence get <图片ID>` 将单张 JPEG 保存到本机 daemon/shots，追加 `--json` 可获取 base64。ID 原样使用，例如 `1797483978-4688:0003-click`。支持 `--remote NAME`，无需启动浏览器。范围按证据目录划分，`--session` 不隔离历史。只在获得授权后查看。
+- **证据记录。** 每次改变页面的操作之后，aib 把截图和一行日志存到 `%USERPROFILE%\.aib\evidence\<启动时间>-<pid>\`（`AIB_HOME` 可改根目录）。默认不会自动向 AI 发送截图。输入参数中的文本只记长度，截图可能包含敏感内容。超过 14 天的目录在启动时清理。默认开启，启动时 `AIB_EVIDENCE=off` 关闭；运行中可以随时切换：`aib evidence off` / `aib evidence on` / `aib evidence`（看状态和文件夹），MCP 里是 `evidence` 工具。
 - **页面冻结后自动恢复。** 页面死循环、浏览器崩溃或被关掉时，这一步会报错，浏览器被关闭；下一条命令自动起一个新浏览器，回到冻结前的那一页，cookie、已输入的字段、选择、滚动位置都放回去，回复开头说明做了什么。点击、输入这类按编号操作的命令不会在新页面上执行（编号是新的），回复里是新页面的内容，从中重新选。
 - **动画走完再动。** 页面自己的有限动画和过渡（菜单滑入、对话框淡入）还在播放时，操作后的等待会等它们结束（最多 0.7 秒），避免在半路点击、取页面。无限动画（转圈）不等。
 - **站点记忆。** `remember`/`recall`/`forget`/`forget_site` 存在 `<AIB_HOME>/memory/<host>.json`，按站点的 host 分文件；本机、私有网段这类开发主机按 `host:port` 分（不同端口通常是不相关的项目），公网站点不分端口。单站点最多记 50 条，超了按最久没用到的自动挤掉；一条定位器连续解析失败几次会自动遗忘，不用靠手动清理。
@@ -214,6 +215,18 @@ Windows 被控端已有受信任的 SSH 连接时，启动器支持「一键配�
 - **普通 TCP 直连没有加密**：令牌和页面文字在局域网里能被抓包看到。可信的内网问题不大；要更稳就走 SSH 隧道或 Tailscale，`aib remote add` 指向隧道的地址即可。
 - 拿到令牌的人可以控制那台电脑上浏览器会话里的一切（包括保存的登录），所以只在你要用的时候开，令牌不要外传，用不到时 `aib serve --uninstall` 并关掉进程。
 - 证据记录在被控制的那台电脑上。
+
+### SSH 只读代理（Windows 执行端）
+
+云电脑已有配对客户端时，只需在本机运行启动器。进入「远程 → 添加 SSH 只读代理」，填入本机设备名、可信 SSH 配置绝对路径、SSH 别名、云端设备名、云端 CLI 和客户端数据目录。也可执行以下命令（路径为示例）。
+
+```powershell
+aib remote proxy cloud "$HOME\.ssh\cloud.conf" cloud-host paired-pc 'C:\AIB\aib.exe' 'C:\AIB\Client'
+aib remote ping cloud
+aib --remote cloud status
+```
+
+先验证 SSH 主机指纹和非交互登录。云端 CLI 须支持 `remote __read`。在「远程 → 查看证据」选择运行记录和步骤，截图按需缓存在本机 `AIB_HOME/remote-cache`。仅在获准查看远端会话、记忆和证据的电脑上使用。删除设备不会清除已下载图片。只读限制作用于 AIB 代理，不改变 SSH 账号权限。该连接无需 TCP 转发或将云端 AIB 令牌复制到本机，不能通过它操作浏览器、停止会话或切换证据。删除后可用新的设备名重新配置。
 
 ### 托管 OpenSSH 连接
 

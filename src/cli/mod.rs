@@ -9,6 +9,7 @@
 //! Development mode (`AIB_DEV=1`) is decided when the background process starts, as for the MCP server.
 
 mod args;
+mod history;
 pub mod plugin;
 pub mod remote;
 
@@ -136,6 +137,7 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         "daemon" => daemon(&name).await,
         "serve" => remote::serve_cmd(&p).await,
         "remote" => remote::remote_cmd(&p).await,
+        "evidence" if matches!(p.pos.first().map(String::as_str), Some("list" | "get")) => history::show(&p, &name).await,
         "status" => status().await,
         "stop" => stop(&name, p.on.contains("all")).await,
         _ => {

@@ -92,6 +92,7 @@ pub(super) async fn manage(args: &[String]) -> Result<()> {
         .iter_mut()
         .find(|r| r.name == *name)
         .ok_or_else(|| anyhow!("请先配对设备"))?;
+    ensure!(r.tunnel.get("proxy").is_none(), "SSH 只读代理不使用端口转发");
     match action.as_str() {
         "status" => {
             if r.tunnel.is_null() {

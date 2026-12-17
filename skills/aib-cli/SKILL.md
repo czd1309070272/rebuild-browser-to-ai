@@ -35,7 +35,10 @@ aib screenshot [id] [--grid] [--no-marks]   存成图片，打印路径（需要
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
 aib media [--kind image|video|audio] [--contains 文字]   列出页面的图片、视频、音频（编号、尺寸、alt、地址）
 aib media --save-to <文件夹> [--pick 1,3-5] [--max-mb N]  存成文件。只在用户要文件时才存；--pick 的编号对应相同 --kind/--contains 列出的清单
-aib evidence [on|off]            证据记录（每步改变页面后的截图和日志，存在用户电脑上，不发给你）：默认开着，用户要求才关或开；不带参数看状态
+aib evidence list                最近 40 次有记录的浏览器运行，新任务在前，可加 --remote NAME
+aib evidence list TASK_ID        按步骤查看图片 ID，不传图
+aib evidence get IMAGE_ID        授权后按需获取单张 JPEG，返回本机路径，--json 返回 base64，勿粘贴编码
+aib evidence [on|off]            证据记录（每步改变页面后的截图和日志，存在用户电脑上，默认不自动传图）：默认开着，用户要求才关或开；不带参数看状态
 aib status                       正在运行的会话
 aib stop [--all]                 关掉本会话的浏览器；--all 会停掉所有会话（包括别的 agent 正在用的），独占机器时才用
 ```
@@ -158,3 +161,7 @@ Check `aib plugin capabilities` before planning. records.v1 reads visible lines 
 
 Use `aib plugin run ID --target N --file PATH --preview` before applying an authorized list. The execution device must allow the plugin, session, origin and row count in plugins/policy.json. After operator review, run `aib plugin grant ID --preview-id PREVIEW --task-id TASK` locally on that device and use the same TASK with --apply. Read back the actual selection after changes.
 When iterating on an authorized trusted selection plugin, edit a separate candidate, increment its version and use `plugin promote DIR --base DIGEST --reason TEXT`. Inspect failure reports before retrying (at most twice). Never self-approve an increased permission digest or disable and re-enable to avoid review. Never change core tests, unlock versions, or increase permissions as a workaround.
+
+## SSH 只读代理
+
+`aib remote list` 标为 SSH 代理（只读）的设备只提供状态、记忆列表和证据查看。通过本机启动器的「远程 → 查看证据」选取截图。不要对这类设备运行浏览器写操作或停止会话。添加方式见 README 的 SSH 只读代理章节。

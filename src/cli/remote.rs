@@ -11,6 +11,7 @@
 use super::*;
 mod discovery;
 mod tunnel;
+mod proxy;
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 
 pub const DEFAULT_PORT: u16 = 7799;
@@ -85,9 +86,12 @@ async fn send(r: &Remote, session: &str, mut req: Value, wait: Duration, registe
         // A long-lived MCP process must observe pause, removal and route changes.
         let current = if registered { Some(find(&r.name)?) } else { None };
         if let Some(now) = &current {
-            anyhow::ensure!(now.token == r.token && now.device_id == r.device_id, "设备配对已变更，请重新连接");
+            anyhow::ensure!(now.token == r.token && now.device_id == r.device_id && now.tunnel.get("proxy") == r.tunnel.get("proxy"), "设备配对已变更，请重新连接");
         }
         let r = current.as_ref().unwrap_or(r);
+        if let Some(config) = r.tunnel.get("proxy") {
+            return proxy::read(config, &req, wait).await;
+        }
         req["token"] = json!(r.token);
         let (sock, route) = if !r.tunnel.is_null() {
             tunnel::connect(r).await?
@@ -179,6 +183,7 @@ $c=Get-Content -Raw -LiteralPath (Join-Path $root 'server.json') | ConvertFrom-J
 pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
     let sub = p.pos.first().map(String::as_str).unwrap_or("list");
     match sub {
+        "proxy" => return proxy::add(&p.pos[1..]).await,
         "tunnel" => return tunnel::manage(&p.pos[1..]).await,
         "__supervise" if p.pos.len() == 2 => return tunnel::supervise(&p.pos[1]).await,
         "__read" if p.pos.len() == 3 => {
@@ -233,7 +238,9 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
                 println!("no computers yet. On the other computer: aib serve --show ; then here: aib remote add <name> <host:port> <token>");
             }
             for r in &all {
-                if r.tunnel.is_null() {
+                if r.tunnel.get("proxy").is_some() {
+                    println!("{}: SSH 代理（只读） {}", r.name, r.host);
+                } else if r.tunnel.is_null() {
                     println!("{}: {}:{}", r.name, r.host, r.port);
                 } else {
                     println!("{}: SSH ({})", r.name, if r.tunnel["paused"] == true { "已暂停" } else { "局域网优先" });
@@ -249,7 +256,7 @@ pub async fn remote_cmd(p: &args::Parsed) -> Result<()> {
             let route = v["route"].as_str().map(|s| format!("{s} · ")).unwrap_or_default();
             println!("{name}: {route}{} ({} ms)", v["text"].as_str().unwrap_or(""), t.elapsed().as_millis());
         }
-        other => bail!("aib remote: {other:?} is not discover, add, remove, list, tunnel or ping"),
+        other => bail!("aib remote: {other:?} is not proxy, discover, add, remove, list, tunnel or ping"),
     }
     Ok(())
 }
@@ -432,7 +439,17 @@ pub async fn serve_cmd(p: &args::Parsed) -> Result<()> {
 /// The evidence trail of this computer, for a window on another one: the runs, the log of a run,
 /// one screenshot. Only names of the form the trail itself makes are accepted, so a request cannot
 /// reach any other file.
-fn evidence_op(op: &str, req: &Value) -> Result<Value> {
+fn plain_entry(path: &Path, dir: bool) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return false };
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        if meta.file_attributes() & 0x400 != 0 { return false; }
+    }
+    if dir { meta.is_dir() } else { meta.is_file() }
+}
+
+pub(super) fn evidence_op(op: &str, req: &Value) -> Result<Value> {
     let root = crate::evidence::folder_for_reading();
     let digits = |s: &str, a: char| s.split(a).count() == 2 && s.split(a).all(|p| !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()));
     match op {
@@ -443,21 +460,21 @@ fn evidence_op(op: &str, req: &Value) -> Result<Value> {
                 .flatten()
                 .filter_map(|e| {
                     let name = e.file_name().to_string_lossy().to_string();
-                    if !digits(&name, '-') || !e.path().is_dir() {
+                    if !digits(&name, '-') || !plain_entry(&e.path(), true) || !plain_entry(&e.path().join("log.jsonl"), false) {
                         return None;
                     }
                     let steps = std::fs::read_to_string(e.path().join("log.jsonl")).map(|t| t.lines().count()).unwrap_or(0);
                     (steps > 0).then(|| (name.split('-').next().and_then(|a| a.parse().ok()).unwrap_or(0), name, steps))
                 })
                 .collect();
-            runs.sort_by(|a, b| b.0.cmp(&a.0));
+            runs.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
             runs.truncate(40);
             let list: Vec<Value> = runs.into_iter().map(|(started, run, steps)| json!({"run": run, "started": started, "steps": steps})).collect();
             Ok(json!({"ok": true, "runs": list}))
         }
         "evidence_steps" => {
             let run = req["run"].as_str().unwrap_or("");
-            if !digits(run, '-') {
+            if !digits(run, '-') || !plain_entry(&root.join(run), true) || !plain_entry(&root.join(run).join("log.jsonl"), false) {
                 return Ok(json!({"ok": false, "text": "not a run name"}));
             }
             let text = std::fs::read_to_string(root.join(run).join("log.jsonl")).unwrap_or_default();
@@ -470,7 +487,11 @@ fn evidence_op(op: &str, req: &Value) -> Result<Value> {
             if !digits(run, '-') || !file_ok || file.contains("..") {
                 return Ok(json!({"ok": false, "text": "not a screenshot name"}));
             }
-            match std::fs::read(root.join(run).join(file)) {
+            let path = root.join(run).join(file);
+            if !plain_entry(&root.join(run), true) || !plain_entry(&path, false) {
+                return Ok(json!({"ok": false, "text": "no such screenshot"}));
+            }
+            match std::fs::read(path) {
                 Ok(b) if b.len() <= 12_000_000 => {
                     use base64::Engine;
                     Ok(json!({"ok": true, "data": base64::engine::general_purpose::STANDARD.encode(b)}))

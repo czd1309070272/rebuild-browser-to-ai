@@ -80,9 +80,13 @@ aib 把网页变成紧凑的文本，每个可操作的元素带编号 `[12 butt
 ## 六、出问题时
 
 - `(The page stopped responding, so the browser was closed. The next call starts a new one on the same page ...)`：页面冻结。下一次调用自动回到同一页并放回 cookie 和已输入的值（回复开头说明）；那一步可能没有发生，检查后再决定是否重做。按编号的调用（click、type 等）这一次**不会执行**，回复给的是新页面，从中重新选编号。
-- `evidence` 工具：证据记录（每步改变页面后的截图和日志，存在用户电脑上，你收不到）默认开着；用户要求才用 `mode=off|on`，`status` 看状态。
+- `evidence` 工具：证据记录（每步改变页面后的截图和日志，存在用户电脑上，MCP 不提供历史取图，授权后可用 CLI 的 evidence list/get）默认开着；用户要求才用 `mode=off|on`，`status` 看状态。
 
 - `the browser did not answer within 30 s ... the browser was restarted. Open the page again.`：浏览器卡死后自动重启了。把同一步再做一次（会多等约 30 秒）；再失败就把错误原样告诉用户，不要换办法绕过。
 - `... did not finish within 90 s and was abandoned`：这一步被放弃，页面可能卡住。`read` 看现状，或重新 `open`。
 - 提示"另一个 aib 占用了配置目录，用的是临时配置"：这次会话的登录和 cookie 不会保留。
 - 改了 aib 的配置或重新编译后，需要用户重新加载 MCP 才生效。
+
+## SSH 只读代理
+
+`aib remote list` 标为 SSH 代理（只读）的设备只提供状态、记忆列表和证据查看。通过本机启动器的「远程 → 查看证据」选取截图。不要对这类设备运行浏览器写操作或停止会话。添加方式见 README 的 SSH 只读代理章节。

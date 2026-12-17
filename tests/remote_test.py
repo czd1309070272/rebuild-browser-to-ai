@@ -257,11 +257,22 @@ try:
     ev = json.loads(raw(port, {"token": TOKEN, "op": "evidence_runs", "session": "x"}))
     check("the evidence runs are listed", ev.get("ok") and len(ev.get("runs", [])) >= 1, ev)
     run = ev["runs"][0]["run"]
+    def archive(*args):
+        code, out = aib("--remote", "pc2", "evidence", *args)
+        assert code == 0, out[:200]
+        return json.loads(out)
+    tasks = archive("list")["tasks"]
+    check("latest run first", tasks[0]["task_id"] == run, tasks)
+    images = archive("list", run)["images"]
+    check("metadata only", images and not any({"url", "args", "base64"} & set(x) for x in images), images)
+    first = archive("get", images[0]["image_id"], "--json")
+    check("no path traversal", aib("evidence", "get", run + ":../x")[0] != 0)
     st = json.loads(raw(port, {"token": TOKEN, "op": "evidence_steps", "run": run, "session": "x"}))
     steps = [json.loads(l) for l in st.get("text", "").splitlines() if l.strip()]
     check("a run's steps are readable", steps and steps[0].get("tool"), st)
     shot = next((x["shot"] for x in steps if x.get("shot")), None)
     img = json.loads(raw(port, {"token": TOKEN, "op": "evidence_shot", "run": run, "file": shot, "session": "x"})) if shot else {}
+    check("same JPEG as launcher", first["base64"] == img["data"])
     check("a screenshot comes back", img.get("ok") and len(img.get("data", "")) > 200, str(img)[:100])
     check("a path is not a run name", not json.loads(raw(port, {"token": TOKEN, "op": "evidence_steps", "run": "..", "session": "x"}))["ok"])
     check("a path is not a screenshot name", not json.loads(raw(port, {"token": TOKEN, "op": "evidence_shot", "run": run, "file": "../../log.jsonl", "session": "x"}))["ok"])

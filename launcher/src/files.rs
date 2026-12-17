@@ -93,7 +93,7 @@ pub fn steps_from_text(text: &str, shots: &Path) -> Vec<Step> {
                 Value::Object(m) if m.keys().any(|k| k != "url") => m.iter().filter(|(k, _)| *k != "url").map(|(k, x)| format!("{k}={}", x.to_string().trim_matches('"'))).collect::<Vec<_>>().join(" "),
                 _ => String::new(),
             },
-            shot: v["shot"].as_str().map(|f| shots.join(f)),
+            shot: v["shot"].as_str().filter(|f| f.ends_with(".jpg") && !f.contains("..") && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))).map(|f| shots.join(f)),
         })
         .collect()
 }
@@ -436,6 +436,7 @@ pub fn remote_runs(r: &RemoteRow) -> Result<Vec<EvDir>, String> {
         .flatten()
         .filter_map(|x| {
             let name = x["run"].as_str()?.to_string();
+            if name.is_empty() || !name.bytes().all(|b| b.is_ascii_digit() || b == b'-') { return None }
             Some(EvDir { path: cache_root().join(&r.name).join(&name), name, started: x["started"].as_u64()?, steps: x["steps"].as_u64()? as usize })
         })
         .collect())

@@ -63,11 +63,14 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [--size large|shown]   write them into a folder (only when asked to);
                                   a thumbnail whose big picture the page names is saved as the big one unless --size shown
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
-  aib evidence [on|off|status]    the evidence trail: a screenshot and a log line per step, saved for the user (never shown to you); on by default
+  aib evidence [on|off|status]    the evidence trail: a screenshot and a log line per step, saved locally by default
+  aib evidence list [TASK_ID]     latest 40 browser runs, or image IDs within one run
+  aib evidence get IMAGE_ID [--json]   save one JPEG locally, or return JSON with base64
   aib status | aib stop [--all]   running sessions; close a session's browser
   aib serve [--listen ADDR:PORT] [--token T] [--allow private|any|NETS] [--start|--install|--uninstall|--show|--regen-token]
                                   on a computer you want to control from elsewhere: the small server (default 0.0.0.0:7799, token required)
   aib remote add <name> <host[:port]> <token> | discover [--json] | pair <name> <host:port> <token> [device-id] | list | remove <name> | ping <name>   the computers this one may control
+  aib remote proxy NAME SSH_CONFIG SSH_ALIAS REMOTE_NAME WINDOWS_EXE WINDOWS_HOME   read-only via paired Windows CLI
   aib remote tunnel NAME LAN_CONFIG LAN_ALIAS WAN_CONFIG WAN_ALIAS [PORT] | status | pause | resume | reconnect | off
   --remote NAME (or AIB_REMOTE)   run any command on that computer's browsers: aib --remote pc2 open <url>; aib mcp --remote pc2
 
@@ -295,7 +298,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "click" | "select" | "upload" => (ACTION, true),
         "inspect" => (NONE, true),
         "screenshot" => (SCREENSHOT, false),
-        "remote" => (REMOTE, false),
+        "remote" | "evidence" => (REMOTE, false),
         "stop" => (STOP, false),
         "console" => (CONSOLE, false),
         "network" => (NETWORK, false),
@@ -462,7 +465,7 @@ pub fn build(cmd: &str, p: &Parsed) -> Result<(&'static str, Value)> {
         "evidence" => {
             let mode = p.pos.first().map(String::as_str).unwrap_or("status");
             if !matches!(mode, "on" | "off" | "status") {
-                bail!("evidence: {mode:?} is not on, off or status. usage: aib evidence [on|off|status]");
+                bail!("evidence: {mode:?} is not on, off or status. usage: aib evidence [on|off|status|list [TASK_ID]|get IMAGE_ID]");
             }
             args["mode"] = json!(mode);
             "evidence"
