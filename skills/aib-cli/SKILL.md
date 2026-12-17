@@ -159,7 +159,7 @@ When a reusable capability is missing, report `aib --session NAME plugin observe
 
 Check `aib plugin capabilities` before planning. records.v1 reads visible lines of one authorized target with records.read, preview only. Never use --apply for read-only capabilities.
 
-Use `aib plugin run ID --target N --file PATH --preview` before applying an authorized list. The execution device must allow the plugin, session, origin and row count in plugins/policy.json. After operator review, run `aib plugin grant ID --preview-id PREVIEW --task-id TASK` locally on that device and use the same TASK with --apply. Read back the actual selection after changes.
+Use `aib plugin run ID --target N --file PATH --preview` first. The execution device must allow the plugin, session, origin and row count in plugins/policy.json. Keep task as PREVIEW and applyTaskId for status or audit. Neither grants permission. Wait for the operator to review and run `aib plugin grant ID --preview-id PREVIEW` locally on that device. Repeat the same run with `--apply --preview-id PREVIEW` instead of --preview. For a custom grant use only its --task-id with --apply. Never guess IDs, self-authorize or replay uncertain writes. Check status and read back the selection. Preview again if scope changed or approval expired.
 When iterating on an authorized trusted selection plugin, edit a separate candidate, increment its version and use `plugin promote DIR --base DIGEST --reason TEXT`. Inspect failure reports before retrying (at most twice). Never self-approve an increased permission digest or disable and re-enable to avoid review. Never change core tests, unlock versions, or increase permissions as a workaround.
 
 ## SSH 只读代理

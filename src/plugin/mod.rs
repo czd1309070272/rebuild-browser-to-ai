@@ -19,14 +19,14 @@ use store::Store;
 
 pub const HELP:&str="aib plugin init <id> | test <folder> [--parent VERSION] [--reason TEXT] | install <folder> --digest HASH
 aib plugin promote <folder> --base DIGEST --reason TEXT
-aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID]
+aib plugin run <id> --target N --file PATH [--preview | --apply] [--task-id ID | --preview-id ID (apply only)]
 aib plugin observe ID [--session NAME | --site ORIGIN] --task-id TASK --signal SIGNAL [--component KIND --capability CAP --count N]
 aib plugin work|recover ID | review ID --ack TASK
 aib plugin draft ID NEW_DIR | submit ID DIR --task-id TASK --tokens N
 aib plugin release ID [--approve-digest HASH] | regression ID --digest HASH
 aib plugin run --match --task TEXT --component KIND --target N --file PATH
 aib plugin capabilities
-aib plugin grant <id> --preview-id ID --task-id ID
+aib plugin grant <id> --preview-id ID [--task-id ID]
 aib plugin status|cancel <id> --task-id ID [--remote NAME]
 aib plugin bind ID --site https://host[:port]
 aib plugin list [--all] | discover [--session NAME] [--remote NAME] [--task TEXT] [--component KIND] | inspect <id@version>
@@ -44,6 +44,12 @@ pub fn flag<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
     args.windows(2).find(|w| w[0] == key).map(|w| w[1].as_str())
 }
 
+// Correlation only. The device still verifies the operator grant and live scope.
+pub(crate) fn linked_task(id: &str, preview: &str) -> String {
+    let hash = digest(format!("{id}\0{preview}").as_bytes());
+    format!("apply-v1-{}", &hash[..30])
+}
+
 pub fn command(args: &[String]) -> Result<Value> {
     let op = args.first().context(HELP)?.as_str();
     let key = args.get(1).map(String::as_str).unwrap_or("");
@@ -55,12 +61,18 @@ pub fn command(args: &[String]) -> Result<Value> {
             evolution::command(&mut db, args)
         }
         "capabilities" => Ok(json!({"apiVersion":1,"operations":sdk::REGISTRY})),
-        "grant" => policy::grant(
-            &db,
-            key,
-            flag(args, "--preview-id").context(HELP)?,
-            flag(args, "--task-id").context(HELP)?,
-        ),
+        "grant" => {
+            let preview = flag(args, "--preview-id").context(HELP)?;
+            let linked = linked_task(key, preview);
+            let task = if args.iter().any(|s| s == "--task-id") {
+                flag(args, "--task-id").context(HELP)?
+            } else {
+                &linked
+            };
+            ensure!(crate::cli::valid_name(task), "invalid task");
+            ensure!(!task.starts_with("apply-v1-") || task == linked, "wrong preview for linked task");
+            policy::grant(&db, key, preview, task)
+        }
         "init" => {
             ensure!(package::valid_id(key), "invalid id");
             std::fs::create_dir(key)?;

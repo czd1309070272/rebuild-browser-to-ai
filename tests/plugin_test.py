@@ -101,12 +101,23 @@ with tempfile.TemporaryDirectory() as tmp:
         names.write_text("Team / One\nTeam / Two\nTeam / Three", encoding="utf8")
         cmd[3] = target
         speed.write_text('{"perSecond":2}')
-        grant(cli(*cmd, "--preview"), "T3")
+        pending = cli(*cmd, "--preview")
+        link = ["--preview-id", pending["task"]]
+        cli(*cmd, "--apply", *link, fail=True)
+        cli(*cmd, "--preview", *link, fail=True)
+        cli(*cmd, "--apply", *link, "--task-id", "T3", fail=True)
+        cli("grant", "sample", "--preview-id", preview["task"],
+            "--task-id", pending["applyTaskId"], fail=True)
+        approved = cli("grant", "sample", *link)
+        assert approved["approvedTask"] == pending["applyTaskId"]
+        cli("grant", "sample", *link, fail=True)
         started = time.monotonic()
-        result = cli(*cmd, "--apply", "--task-id", "T3")
+        result = cli(*cmd, "--apply", *link)
+        assert result["task"] == pending["applyTaskId"]
         assert result["added"] == 3, result
         assert time.monotonic() - started >= 1
-        events = cli("audit", "sample", "--task", "T3")
+        cli(*cmd, "--apply", *link, fail=True)
+        events = cli("audit", "sample", "--task", pending["applyTaskId"])
         assert [e["detail"]["verified"] for e in events if e["op"] == "batch"] == [1, 2, 3]
         speed.write_text('{"perSecond":0}')
         for mode in ["transient", "lost", "duplicate", "ambiguous", "tags", "late", "drift"]:

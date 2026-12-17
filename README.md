@@ -378,6 +378,8 @@ aib export-test [--name …] [--save-to 路径] [--base-url …] [--overwrite] [
 
 ## 插件命令
 
+选择插件支持沿用预览 ID。由执行机操作员核对后运行 `aib plugin grant ID --preview-id PREVIEW`，控制端在原命令上将 `--preview` 换成 `--apply --preview-id PREVIEW`。授权范围和时限不变，见[插件指南](docs/plugins.md)。
+
 每个插件 ID 绑定一个 HTTP(S) 站点。旧插件需在启动器「插件 → 未绑定」选择绑定，或执行 `aib plugin bind ID --site https://example.com`。绑定跨版本保留，换站请使用独立 ID。`aib --session NAME plugin list` 和 `discover` 只显示当前标签页站点的已启用插件，`plugin list --all` 供本机管理。远程使用时两端须绑定相同站点并启用同一版本摘要。
 
 `aib plugin run --match --task TEXT --component KIND` 可按需匹配，另需目标和输入文件。`plugin release` 晋级，`plugin regression` 隔离退化版本。`aib plugin observe` 上报开发信号，`work` 查询状态，`draft` 导出草稿，`submit` 提交验证。`aib plugin help` 列出管理命令，`aib plugin capabilities` 查询选择与只读文本筛选能力。用 `plugin discover --task TEXT` 查找已启用的插件，`plugin run ID --target N --file PATH --preview` 预览。执行端必须配置 `plugins/policy.json`，写入前用 `plugin grant` 授权预览。权限扩大时，直接启用、回滚与 SSH 同步均要求在执行端另行审核。详见 [插件开发与授权](docs/plugins.md)。

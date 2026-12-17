@@ -50,6 +50,10 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         !events.iter().any(|e| e["detail"]["task"] == task),
         "duplicate task, query audit"
     );
+    // Do not consume the linked task while operator approval is pending.
+    if apply && task.starts_with("apply-v1-") {
+        super::policy::approval(&events, &hash, task)?;
+    }
     db.event(
         id,
         &hash,
@@ -85,7 +89,12 @@ pub async fn execute(session: &Session, name: &str, req: &Value) -> Result<Value
         phase,
         json!({"task":task,"elapsedMs":elapsed,"summary":summary}),
     )?;
-    result
+    result.map(|mut value| {
+        if !apply && value["scopeDigest"].is_string() {
+            value["applyTaskId"] = json!(super::linked_task(id, task));
+        }
+        value
+    })
 }
 
 async fn apply_selection(

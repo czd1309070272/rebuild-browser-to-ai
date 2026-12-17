@@ -104,9 +104,17 @@ pub async fn run(args: &[String]) -> Result<()> {
         !(apply && args.iter().any(|s| s == "--preview")),
         "choose only one mode"
     );
-    let task = flag(args, "--task-id")
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("{}-{}", crate::audit::now_ms(), std::process::id()));
+    let task = if args.iter().any(|s| s == "--preview-id") {
+        anyhow::ensure!(apply && !args.iter().any(|s| s == "--task-id"),
+            "--preview-id requires --apply without --task-id");
+        let preview = flag(args, "--preview-id").context("missing preview ID")?;
+        anyhow::ensure!(valid_name(preview), "invalid preview ID");
+        crate::plugin::linked_task(id, preview)
+    } else {
+        flag(args, "--task-id")
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("{}-{}", crate::audit::now_ms(), std::process::id()))
+    };
     anyhow::ensure!(valid_name(&task), "invalid task");
     let req = json!({"op":"plugin","id":id,"task":task,"target":target,"rows":rows,"apply":apply,"digest":hash});
     eprintln!("task {task}");

@@ -90,6 +90,15 @@ with tempfile.TemporaryDirectory() as tmp:
                     wrong[wrong.index("--target")+1] = btn.group(1)
                     run(*wrong,"--apply","--task-id","wrong-target",fail=True)
             assert "Count=1 retained=true submits=0" in run(*prefix,"--session","sdk","read")
+            link = ["--preview-id", result["task"]]
+            if prefix:
+                run(*prefix, "plugin", "grant", plugin, *link, fail=True)
+            run(*cmd, "--apply", *link, fail=True)
+            grant = json.loads(run("plugin", "grant", plugin, *link, home=home))
+            applied = json.loads(run(*cmd, "--apply", *link))
+            assert applied["task"] == grant["approvedTask"] == result["applyTaskId"]
+            assert applied["added"] == 1
+            assert "Count=2 retained=true submits=0" in run(*prefix,"--session","sdk","read")
             def scoped(*args):
                 return json.loads(run(*prefix, "--session","sdk","plugin",*args))
             assert {m["id"] for m in scoped("discover")} == {"filter-lines","batch-select"}

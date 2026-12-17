@@ -66,10 +66,11 @@ if ($LASTEXITCODE) { throw "verification failed" }
 
 ```powershell
 aib plugin run batch-select --session demo --target 1 --file members.txt --preview --task-id preview-01
-aib plugin grant batch-select --preview-id preview-01 --task-id trial-01
-aib plugin run batch-select --session demo --target 1 --file members.txt --apply --task-id trial-01
-aib plugin audit batch-select --task trial-01
+aib plugin grant batch-select --preview-id preview-01
+aib plugin run batch-select --session demo --target 1 --file members.txt --apply --preview-id preview-01
 ```
+
+选择预览返回的 `task` 是预览 ID，`applyTaskId` 是关联的写入任务 ID，用于查询状态、取消和审计。两者都不代表已获授权。核对预览后由执行机操作员授权，控制端收到确认再执行。未授权的提前调用不会占用关联任务。执行结果不明时先查状态，勿重放。授权过期或范围变化需重新预览。控端与执行机均应升级，旧版或自定义任务继续用下方显式 `--task-id` 方式，不与 `--apply --preview-id` 混用。
 
 执行机启动器「选项 → 操作速度」默认限制为每秒 10 次。限速时每次只追加一项，等待后重新检查授权和取消状态，每项回读并审计。预览不限速。若仅等待间隔就需要 120 秒或更久，任务会在写入前拒绝，请拆分名单并分别预览和授权。执行中若因调速或竞争耗尽预算，先核对页面与审计记录，已完成的选择会保留。
 
