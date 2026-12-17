@@ -5,6 +5,7 @@ impl Session {
         let tree: Value = serde_json::from_str(raw.get())?;
         let frame = &tree["frameTree"]["frame"];
         let url = frame["url"].as_str().unwrap_or_default();
+        crate::cdp::access::check(url)?;
         let origin = frame["securityOrigin"].as_str().unwrap_or_default();
         Ok(if (origin.starts_with("https://") || origin.starts_with("http://"))
             && url.strip_prefix(origin).is_some_and(|rest| rest.starts_with('/')) {

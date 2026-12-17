@@ -10,6 +10,16 @@ const BIG_PAGE_ELEMENTS: usize = 6_000;
 const MAX_ELEMENTS: usize = 150_000;
 
 impl Session {
+    pub(crate) async fn check_domain(&self) -> Result<()> {
+        let policy = crate::cdp::access::policy()?;
+        if !policy.enabled { return Ok(()); }
+        let raw = self.cdp().send("Page.getFrameTree", json!({}), self.s()).await?;
+        let tree: Value = serde_json::from_str(raw.get())?;
+        let url = tree["frameTree"]["frame"]["url"].as_str().unwrap_or_default();
+        anyhow::ensure!(policy.allows(url), "当前页面不在域名白名单内，请打开允许的域名");
+        Ok(())
+    }
+
     /// Scroll like a user would (real wheel events, so lazy loading / infinite scroll trigger).
     pub async fn scroll(&mut self, dir: &str, pages: f64) -> Result<()> {
         let lease = crate::pace::acquire().await?;
@@ -100,12 +110,14 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
     }
 
     pub async fn goto(&mut self, url: &str) -> Result<()> {
+        crate::cdp::access::check(url)?;
         self.ids_sid.clear(); // a page opened on purpose is numbered from 1 again
         let mut ev = self.cdp().subscribe();
         let r = self.cdp().send("Page.navigate", json!({"url": url}), self.s()).await?;
         let v: Value = serde_json::from_str(r.get())?;
         if let Some(e) = v.get("errorText").and_then(|e| e.as_str()) {
             let why = match e {
+                "net::ERR_BLOCKED_BY_CLIENT" => "页面请求被拦截，请检查域名白名单及跳转目标",
                 "net::ERR_CONNECTION_REFUSED" => "nothing is listening at that address (is the server running, is the port right?)",
                 "net::ERR_NAME_NOT_RESOLVED" => "the host name was not found (typo, or no network)",
                 "net::ERR_UNSAFE_PORT" => "the browser refuses to connect to that port; use another one",
@@ -197,6 +209,7 @@ return {found:true,top:Math.round(n.scrollTop),max:Math.round(n.scrollHeight-n.c
     }
 
     pub async fn snapshot(&mut self) -> Result<Timings> {
+        self.check_domain().await?;
         let key = self.change_key().await; // before the capture: a change during it shows up next time
         // How big is the page? The browser's cost and the size of what it sends grow with the number
         // of nodes: 2 ms for a form, 150 ms at 2 000 elements... about a second at 80 000.

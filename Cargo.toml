@@ -7,6 +7,7 @@ edition = "2024"
 cc = "1"
 
 [dependencies]
+url = "2"
 anyhow = "1.0.105"
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }

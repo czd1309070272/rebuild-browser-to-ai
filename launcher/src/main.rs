@@ -10,6 +10,9 @@ mod files;
 #[path = "../../src/pace_config.rs"]
 mod pace_config;
 mod speed;
+#[path = "../../src/domains.rs"]
+mod domains;
+mod allowlist;
 mod kit;
 mod run;
 mod plugins;

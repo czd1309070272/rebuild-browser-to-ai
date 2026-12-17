@@ -85,7 +85,8 @@ impl Session {
         changed
     }
 
-    pub async fn tab_list(&mut self) -> String {
+    pub async fn tab_list(&mut self) -> Result<String> {
+        let policy = crate::cdp::access::policy()?;
         self.sync_tabs().await;
         let infos = self.target_infos().await;
         let mut out = String::new();
@@ -93,6 +94,10 @@ impl Session {
             let info = infos.iter().find(|x| x["targetId"].as_str() == Some(t.target_id.as_str()));
             let title = info.and_then(|x| x["title"].as_str()).unwrap_or("");
             let url = info.and_then(|x| x["url"].as_str()).unwrap_or("");
+            if !policy.allows(url) {
+                out.push_str(&format!("  {}. [域名白名单已屏蔽]\n", i + 1));
+                continue;
+            }
             out.push_str(&format!(
                 "{} {}. {} - {}\n",
                 if i == self.cur { "*" } else { " " },
@@ -101,13 +106,21 @@ impl Session {
                 url.chars().take(100).collect::<String>()
             ));
         }
-        out
+        Ok(out)
     }
 
     pub async fn tab_switch(&mut self, index: usize) -> Result<()> {
         self.sync_tabs().await;
         if index == 0 || index > self.tabs.len() {
             bail!("no tab {index}; there are {} (use tab list)", self.tabs.len());
+        }
+        let policy = crate::cdp::access::policy()?;
+        if policy.enabled {
+            let infos = self.target_infos().await;
+            let target = &self.tabs[index - 1].target_id;
+            let url = infos.iter().find(|x| x["targetId"].as_str() == Some(target))
+                .and_then(|x| x["url"].as_str()).unwrap_or_default();
+            anyhow::ensure!(policy.allows(url), "目标标签页不在域名白名单内");
         }
         self.cur = index - 1;
         self.sid = self.tabs[self.cur].sid.clone();

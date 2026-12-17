@@ -91,6 +91,8 @@ impl Cdp {
         });
 
         let stalled: Arc<std::sync::atomic::AtomicBool> = Default::default();
+        let next_id = Arc::new(AtomicU64::new(1));
+        let (wire, ids) = (tx.downgrade(), next_id.clone());
         let (p, ev, dead) = (pending.clone(), events.clone(), stalled.clone());
         tokio::spawn(async move {
             while let Some(Ok(msg)) = stream.next().await {
@@ -108,6 +110,12 @@ impl Cdp {
                         let _ = s.send(reply);
                     }
                 } else if let (Some(method), Some(params)) = (inc.method, inc.params) {
+                    if method == "Fetch.requestPaused" && inc.session_id.is_none() {
+                        let Some(tx) = wire.upgrade() else { break };
+                        let Ok(reply) = super::access::reply(ids.fetch_add(1, Ordering::Relaxed), params.get()) else { break };
+                        if tx.send(Message::text(reply.to_string())).is_err() { break; }
+                        continue;
+                    }
                     let _ = ev.send(Event { method, session_id: inc.session_id, params });
                 }
             }
@@ -119,7 +127,7 @@ impl Cdp {
             }
         });
 
-        Ok(Self { tx, next_id: Arc::new(AtomicU64::new(1)), pending, events, stalled })
+        Ok(Self { tx, next_id, pending, events, stalled })
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {

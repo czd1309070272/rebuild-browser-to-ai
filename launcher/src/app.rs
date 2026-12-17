@@ -69,6 +69,7 @@ pub struct App {
     rx: Receiver<Msg>,
     cfg: Config,
     speed: crate::speed::Speed,
+    allowlist: crate::allowlist::Editor,
     tab: Tab,
     plugins: crate::plugins::Panel,
     sessions: Vec<Sess>,
@@ -125,6 +126,7 @@ impl App {
             rx,
             cfg: Config::load(),
             speed: crate::speed::Speed::load(),
+            allowlist: crate::allowlist::Editor::load(),
             tab: Tab::Sessions,
             plugins: Default::default(),
             sessions: Vec::new(),
@@ -770,8 +772,9 @@ impl App {
     }
 
     fn options_tab(&mut self, ui: &mut egui::Ui) {
-        kit::page_title(ui, "选项", "速度从下一次操作起生效，其余选项对新会话生效。");
+        kit::page_title(ui, "选项", "速度和域名白名单对已有会话生效，其余选项对新会话生效。");
         self.speed.show(ui);
+        self.allowlist.show(ui);
         let before = self.cfg.clone();
         let c = &mut self.cfg;
 
@@ -1590,7 +1593,7 @@ fn audit_detail(ui: &mut egui::Ui, e: &files::AuditEntry, h: f32) {
     });
 }
 
-fn option_row(ui: &mut egui::Ui, title: &str, why: &str, flag: &mut bool) {
+pub(crate) fn option_row(ui: &mut egui::Ui, title: &str, why: &str, flag: &mut bool) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.set_max_width(ui.available_width() - 70.0);

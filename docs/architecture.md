@@ -8,6 +8,12 @@ AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编
 
 `plugin/store.rs` 在原 registry.sqlite 的 `plugin_sites` 表按插件 ID 保存唯一的站点归属。绑定写入审计，独立于版本摘要。启动器通过本机管理命令 `list --all` 分站点显示库存。运行时由 `cli/plugin.rs` 向会话请求 `plugin_catalog`，`session/selection.rs` 读取当前顶层 CDP 帧的实际安全源并核对 URL，`plugin/site.rs` 取两端同源、同摘要、已启用且未隔离的交集。执行时 `plugin/run.rs` 再查当前顶层源，`plugin/sdk.rs` 校验目标控件所属源和设备授权。新增原语必须沿用这条执行路径。非 HTTP(S) 页面没有可用插件，远端 RPC 不能修改归属。
 
+## 执行端域名白名单
+
+启动器 `launcher/src/allowlist.rs` 与内核通过 `src/domains.rs` 共用规则，原子替换 `AIB_HOME/domain-allowlist.json`。文件缺失默认关闭，损坏拒绝访问。启用时仅允许 HTTP(S)，按标准化主机名匹配，通配符只匹配完整子域。开启且为空时在启动 Chrome 之前拒绝。
+
+`src/cdp/access.rs` 在执行端读取规则。浏览器级 Fetch 拦截 Document 请求（含跳转和新窗口），在 CDP 接收循环直接答复，避免广播丢事件。关闭时也保留钩子以支持已有会话热切换。Runner、快照、截图和插件另查当前页面。配置变更不撤回已发请求，不终止已有窗口，也不隔离子资源、API 或可改写配置的同权限进程。回归见 `tests/domains_test.py`。
+
 ## 执行端限速
 
 启动器 `launcher/src/speed.rs` 与内核共用 `src/pace_config.rs`。启动器原子替换 `AIB_HOME/speed.json`，默认目录为用户目录下的 `.aib`。缺省每秒 10 次，0 为极速，配置损坏会拒绝受控操作，可从启动器重新选档。不同数据目录独立。限速不构成针对同权限文件修改者或任意脚本的安全边界。

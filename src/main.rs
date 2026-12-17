@@ -8,6 +8,7 @@ mod dev;
 mod evidence;
 mod home;
 mod pace;
+mod domains;
 mod pace_config;
 mod mcp;
 mod plugin;
@@ -59,6 +60,7 @@ async fn run() -> Result<()> {
         bail!("unknown command {url:?}{} (`aib help` lists the commands)", cli::closest_command(url).map(|c| format!(", did you mean {c:?}?")).unwrap_or_default());
     }
     let url = &mcp::normalize_url(url);
+    cdp::access::check(url)?;
 
     let t0 = Instant::now();
     let mut s = Session::start(cdp::Mode::Headless, None).await?;
@@ -121,10 +123,11 @@ async fn clear(site: Option<&str>, yes: bool) -> Result<()> {
 /// Open the saved profile in a normal window so the user can sign in to sites (search engines,
 /// accounts) once; aib then visits them with those cookies like the user's own browser would.
 async fn login(url: Option<&str>) -> Result<()> {
-    let profile = cdp::Profile::acquire_persistent()?;
-    let mut s = Session::start(cdp::Mode::Visible, Some(profile)).await?;
     let url = url.unwrap_or("https://www.baidu.com/");
     let url = if url.contains("://") { url.to_string() } else { format!("https://{url}") };
+    cdp::access::check(&url)?;
+    let profile = cdp::Profile::acquire_persistent()?;
+    let mut s = Session::start(cdp::Mode::Visible, Some(profile)).await?;
     let _ = s.goto(&url).await;
     // the launch's own blank tab is just clutter here
     if let Ok(r) = s.browser.cdp.send("Target.getTargets", serde_json::json!({}), None).await {

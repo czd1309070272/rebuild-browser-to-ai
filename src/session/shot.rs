@@ -43,6 +43,7 @@ impl Session {
     /// A picture of one element, long edge capped so it stays cheap. The page is scrolled to it for
     /// the picture (so lazy content loads) and put back where it was.
     pub async fn screenshot_of(&self, id: u32, grid: bool) -> Option<(Vec<u8>, f64)> {
+        self.check_domain().await.ok()?;
         let at = self.eval("[pageXOffset,pageYOffset]").await.ok();
         let shot = self.shoot_element(id, grid).await;
         if let Some(a) = at {
@@ -114,6 +115,7 @@ impl Session {
 
     /// JPEG of the current viewport and the CSS viewport width it was taken at.
     pub async fn screenshot(&self) -> Option<(Vec<u8>, f64)> {
+        self.check_domain().await.ok()?;
         use base64::Engine;
         let started = Instant::now();
         let trace = |backend: &str| {
@@ -158,6 +160,7 @@ impl Session {
     /// with the ids it can click. Boxes are measured live (the page may have moved since the last
     /// read); the numbers are drawn on a temporary layer that is removed right after the capture.
     pub async fn marked_screenshot(&self, grid: bool, cross: Option<(f64, f64)>, marks: bool) -> Option<Shot> {
+        self.check_domain().await.ok()?;
         let v = self.eval("[innerWidth,innerHeight,pageXOffset,pageYOffset]").await.ok()?;
         let n = |k: usize| v[k].as_f64().unwrap_or(0.0);
         let (vw, vh, sx, sy) = (n(0), n(1), n(2), n(3));

@@ -398,6 +398,22 @@ async fn call(session: &mut Option<Session>, name: &str, args: &Value) -> Result
 /// down as test code (see `export_test`); the locator of the element is worked out first, because
 /// the page changes under the action.
 async fn call_one(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
+    if name == "open" {
+        crate::cdp::access::check(&normalize_url(&string_arg(args, "url")?))?;
+    } else if name == "tab" && matches!(args["action"].as_str(), Some("switch" | "close")) {
+        // Allow recovery from a blocked popup without reading its page.
+        crate::cdp::access::policy()?;
+    } else if let Some(s) = session.as_ref() {
+        s.check_domain().await?;
+    }
+    let out = call_recorded(session, name, args).await?;
+    if let Some(s) = session.as_ref() {
+        s.check_domain().await?;
+    }
+    Ok(out)
+}
+
+async fn call_recorded(session: &mut Option<Session>, name: &str, args: &Value) -> Result<String> {
     if !crate::dev::enabled() || !flow::wants(name) {
         return call_inner(session, name, args).await;
     }
@@ -627,7 +643,7 @@ sign-ins and cookies from it are not kept",
             s.press_key(args["id"].as_u64().map(|v| v as u32), &key).await?;
         }
         "tab" => match args["action"].as_str().unwrap_or("") {
-            "list" => return Ok(s.tab_list().await),
+            "list" => return s.tab_list().await,
             "switch" => s.tab_switch(uint("index")? as usize).await?,
             "close" => s.tab_close(uint("index")? as usize).await?,
             other => return Err(anyhow!("tab action must be list, switch or close, got {other:?}")),

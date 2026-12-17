@@ -322,6 +322,7 @@ impl Browser {
     /// `profile`: reuse the one from a previous browser (hand-off); `None` acquires the default
     /// persistent profile.
     pub async fn launch(mode: Mode, profile: Option<Profile>) -> Result<Self> {
+        super::access::policy()?;
         let args = LaunchArgs::load()?;
         let exe = find_chrome()?;
         let profile = profile.unwrap_or_else(Profile::acquire);
@@ -379,6 +380,8 @@ impl Browser {
         };
 
         let cdp = Cdp::connect(&ws_url).await?;
+        // Keep the hook live so changing the launcher switch also covers existing sessions.
+        cdp.send("Fetch.enable", serde_json::json!({"patterns":[{"resourceType":"Document","requestStage":"Request"}]}), None).await?;
         Ok(Self { cdp, child, profile })
     }
 
