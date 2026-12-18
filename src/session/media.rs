@@ -412,6 +412,24 @@ impl Session {
         Ok((items, tiny))
     }
 
+    pub(crate) async fn visible_image_bytes(&self, label: &str) -> Result<Vec<u8>> {
+        let (items, _) = self.media_list("image", label).await?;
+        let label = label.to_lowercase();
+        let mut matches = items.iter().filter(|item| {
+            item.note["hidden"] == false
+                && item.note["alt"].as_str().is_some_and(|alt| alt.trim().to_lowercase() == label)
+        });
+        let item = matches.next().context("no visible image matches that label")?;
+        if matches.next().is_some() {
+            bail!("more than one visible image matches that label");
+        }
+        let (bytes, _) = self.fetch_media(&item.url, 1024 * 1024).await?;
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") || (bytes.starts_with(b"\xff\xd8") && bytes.ends_with(b"\xff\xd9")) {
+            return Ok(bytes);
+        }
+        bail!("expected a PNG or JPEG image")
+    }
+
     /// Fetch one address the way the page's own tab would (its cookies, its referrer), up to `cap` bytes.
     async fn fetch_media(&self, url: &str, cap: usize) -> Result<(Vec<u8>, String)> {
         if let Some(rest) = url.strip_prefix("data:") {

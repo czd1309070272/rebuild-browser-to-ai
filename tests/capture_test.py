@@ -1,4 +1,5 @@
 """Check actual viewport backend and JPEG output. Run in tests/run_all.py's isolated home."""
+import base64
 import os
 import re
 import subprocess
@@ -39,8 +40,47 @@ def exercise(name, headed, force_cdp=False):
         cli("stop")
 
 
+def check_viewport_crop(headed):
+    name = f"shot-no-scroll-{int(headed)}"
+    env = dict(os.environ, AIB_DEV="1", AIB_HEADED=str(int(headed)), AIB_PROFILE="temp",
+               AIB_VISION="1", AIB_EVIDENCE="off")
+
+    def cli(*args, binary=False):
+        return subprocess.run([exe, "--session", name, *args], env=env,
+                              capture_output=True, encoding=None if binary else "utf8", timeout=35)
+
+    try:
+        page = cli("open", base + "/capture-viewport.html").stdout
+        visible = re.search(r"\[(\d+) image 160x160", page)[1]
+        below = re.search(r"\[(\d+) image 180x180", page)[1]
+        shot = cli("screenshot", visible, "--viewport-only")
+        assert shot.returncode == 0, shot.stderr
+        saved = Path(re.search(r"picture saved: (.+?)\]", shot.stdout)[1])
+        data = saved.read_bytes()
+        assert data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")
+        files = set(saved.parent.iterdir())
+        raw = cli("screenshot", visible, "--viewport-only", "--no-marks", "--image-stdout", binary=True)
+        assert raw.returncode == 0 and raw.stdout.startswith(b"\xff\xd8") and raw.stdout.endswith(b"\xff\xd9"), raw.stderr
+        media = ("media", "--kind", "image", "--image-stdout", "--contains")
+        raw = cli(*media, "登录二维码", binary=True)
+        expected = cli("evaluate", "document.querySelector('img[alt]:not([hidden])').src.split(',')[1]")
+        assert raw.returncode == 0, raw.stderr
+        assert expected.returncode == 0, expected.stderr
+        assert raw.stdout == base64.b64decode(expected.stdout.splitlines()[0].strip().strip('"'))
+        assert cli(*media, "二维码", binary=True).returncode != 0
+        assert cli(*media, "登录二维码", "--save-to", "unused", binary=True).returncode != 0
+        assert set(saved.parent.iterdir()) == files
+        assert cli("screenshot", below, "--viewport-only").returncode != 0
+        position = cli("evaluate", "window.scrollY + window.captureScrollEvents")
+        assert position.returncode == 0 and position.stdout.splitlines()[0].strip() == "0", (position.stdout, position.stderr)
+    finally:
+        cli("stop")
+
+
 exercise("shot-headless", False)
 if os.name == "nt":
     exercise("shot-auto", True)
     exercise("shot-forced", True, True)
+    check_viewport_crop(True)
+check_viewport_crop(False)
 print("ALL PASS")

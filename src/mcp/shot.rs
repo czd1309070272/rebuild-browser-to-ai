@@ -24,13 +24,22 @@ fn clip(s: &str, max: usize) -> String {
 /// The picture and the text that goes with it, or why there is none.
 pub(super) async fn take(s: &Session, args: &Value) -> std::result::Result<(Vec<u8>, String), String> {
     let grid = args["grid"].as_bool() == Some(true);
+    let viewport_only = args["viewport_only"] == true;
+    if viewport_only && (grid || args["id"].as_u64().is_none()) {
+        return Err("--viewport-only requires an element ID and cannot be used with a grid".into());
+    }
     match args["id"].as_u64() {
         Some(id) => {
             let id = id as u32;
             if s.element(id).is_none() {
                 return Err(format!("unknown element id {id}; call read to refresh ids"));
             }
-            let (img, _) = s.screenshot_of(id, grid).await.ok_or_else(|| {
+            let shot = if viewport_only {
+                s.screenshot_visible_element(id).await
+            } else {
+                s.screenshot_of(id, grid).await
+            };
+            let (img, _) = shot.ok_or_else(|| {
                 format!("element {id} has no visible box to take a picture of (hidden, or the page changed: call read)")
             })?;
             let mut text = element_text(s, id);

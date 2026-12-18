@@ -9,9 +9,13 @@ cc = "1"
 [dependencies]
 url = "2"
 anyhow = "1.0.105"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.23.1"
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mdns-sd = "0.22"
+regex = "1"
+rqrr = { version = "0.10", default-features = false }
 rquickjs = "0.15.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

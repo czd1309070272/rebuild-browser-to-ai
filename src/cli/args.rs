@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 pub const COMMANDS: &[&str] = &[
     "open", "read", "find", "outline", "expand", "extract", "click", "click-at", "type", "press", "select", "fill", "upload", "scroll", "tab", "handoff",
     "resume", "screenshot", "media", "remember", "recall", "forget", "forget-site", "console", "network", "check", "wait-for", "steps", "evaluate", "emulate", "storage", "perf", "a11y",
-    "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "serve", "remote", "daemon", "help",
+    "visual-diff", "export-test", "inspect", "evidence", "status", "stop", "qr-handoff", "serve", "remote", "daemon", "help",
 ];
 
 /// Tools only development mode (`AIB_DEV=1`) provides.
@@ -58,8 +58,12 @@ pub const HELP: &str = "aib: an AI-only browser. Commands (each prints the page 
   aib recall [<name>]             read it back (without a name: everything remembered for this site)
   aib forget <name> | aib forget-site           delete one site memory, or everything remembered for this site
   aib handoff | resume            give the page to the user (login, verification), take it back
-  aib screenshot [id] [--grid] [--no-marks]   saved as a file, its path is printed (needs AIB_VISION=1)
+  aib qr-handoff [--port N] [--ttl SECONDS] [--success-path /PATH]   show the current login QR on a temporary local link
+  aib qr-handoff stop             revoke the link and clear the current image
+  aib screenshot [id] [--grid] [--no-marks] [--viewport-only]   saved as a file (needs AIB_VISION=1)
+  aib screenshot [id] --image-stdout   write JPEG bytes to stdout without saving (local CLI)
   aib media [--kind image|video|audio|track] [--contains T] [--limit N]   the page's pictures, videos, sounds with addresses
+  aib media --kind image --contains <exact label> --image-stdout   pipe one visible PNG or JPEG without saving (local CLI)
   aib media --save-to <folder> [--pick 1,3-5] [--max-mb N] [--size large|shown]   write them into a folder (only when asked to);
                                   a thumbnail whose big picture the page names is saved as the big one unless --size shown
   aib click-at <x> <y> [--id N]   click a point (needs AIB_VISION=1)
@@ -196,9 +200,10 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
     static ID: &[Opt] = &[o("id", "id", Int)];
     static ACTION_ID: &[Opt] = &[o("id", "id", Int), AFTER];
     static TYPE: &[Opt] = &[o("submit", "submit", On), AFTER];
-    static SCREENSHOT: &[Opt] = &[o("grid", "grid", On), o("no-marks", "marks", Off)];
+    static SCREENSHOT: &[Opt] = &[o("grid", "grid", On), o("no-marks", "marks", Off), o("viewport-only", "viewport_only", On), o("image-stdout", "", On)];
     static REMOTE: &[Opt] = &[o("json", "json", On)];
     static STOP: &[Opt] = &[o("all", "all", On)];
+    static QR_HANDOFF: &[Opt] = &[o("port", "", Int), o("ttl", "", Int), o("success-path", "", Str)];
     static CONSOLE: &[Opt] = &[o("level", "level", Str), o("contains", "contains", Str), o("new", "new", On), o("limit", "limit", Int)];
     static NETWORK: &[Opt] = &[
         o("status", "status", Str),
@@ -252,6 +257,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         o("geolocation", "", Str), // LAT,LON[,ACCURACY] or off: read by hand
     ];
     static MEDIA: &[Opt] = &[
+        o("image-stdout", "", On),
         o("kind", "kind", Str),
         o("contains", "contains", Str),
         o("limit", "limit", Int),
@@ -312,6 +318,7 @@ fn opts(cmd: &str) -> (&'static [Opt], bool) {
         "export-test" => (EXPORT, false),
         "fill" => (FILL, false),
         "serve" => (SERVE, false),
+        "qr-handoff" => (QR_HANDOFF, false),
         _ => (NONE, false),
     }
 }

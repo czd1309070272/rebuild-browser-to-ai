@@ -5,7 +5,7 @@
 
 use crate::cdp::Mode;
 use crate::session::Session;
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 
 use serde_json::{Value, json};
 
@@ -57,6 +57,38 @@ fn needs_old_ids(name: &str, args: &Value) -> bool {
 }
 
 impl Runner {
+    pub(crate) async fn qr_origin(&self) -> Result<String> {
+        self.session.as_ref().context("open a login page first")?.plugin_origin().await
+    }
+
+    pub(crate) async fn image_bytes(&mut self, tool: &str, args: &Value) -> Result<Vec<u8>> {
+        match tool {
+            "screenshot" => {
+                let outcome = self.run(tool, args).await;
+                if !outcome.ok {
+                    bail!("{}", outcome.text);
+                }
+                let picture = outcome.picture.context("screenshot returned no image")?;
+                if picture.len() > 2 * 1024 * 1024 {
+                    bail!("screenshot exceeds the 2 MiB pipe limit");
+                }
+                Ok(picture)
+            }
+            "media" => {
+                if args["kind"] != "image" || !args["save_to"].is_null() || !args["pick"].is_null() {
+                    bail!("use --kind image --contains <exact label> with --image-stdout");
+                }
+                let label = args["contains"].as_str().map(str::trim).filter(|s| !s.is_empty()).context("an exact image label is required")?;
+                let session = self.session.as_ref().context("open the target page first")?;
+                session.check_domain().await?;
+                let image = tokio::time::timeout(Duration::from_secs(20), session.visible_image_bytes(label)).await.context("image read timed out")??;
+                session.check_domain().await?;
+                Ok(image)
+            }
+            _ => bail!("this command does not support image output"),
+        }
+    }
+
     pub(crate) async fn selection_plugin(&self, name: &str, req: &Value) -> Result<Value> {
         let session = self.session.as_ref().ok_or_else(|| anyhow!("open the target page first"))?;
         if req["op"] == "plugin_catalog" {

@@ -4,6 +4,10 @@
 
 AIB 用 Rust 控制已安装的 Chrome 或 Edge，将页面快照转换成带编号的文本和可操作元素表。根 crate 构建 `aib`，`launcher/` 独立构建桌面启动器。两者各有一份 Cargo.toml 和 Cargo.lock。[插件开发指南](plugins.md) 记录当前可用接口和安全限制。
 
+## 扫码接管
+
+`cli/qr_handoff.rs` 在本机 CLI 守护进程内观察当前登录会话，复用 Runner 的页面读取和内存取图。二维码经过本地解码后交给只绑定回环接口的短时查看服务。守护进程关闭时收回链接，跨机访问走 SSH 本地转发。[扫码接管](qr-handoff.md) 记录运行方法和识别范围。
+
 ## 插件站点隔离
 
 `plugin/store.rs` 在原 registry.sqlite 的 `plugin_sites` 表按插件 ID 保存唯一的站点归属。绑定写入审计，独立于版本摘要。启动器通过本机管理命令 `list --all` 分站点显示库存。运行时由 `cli/plugin.rs` 向会话请求 `plugin_catalog`，`session/selection.rs` 读取当前顶层 CDP 帧的实际安全源并核对 URL，`plugin/site.rs` 取两端同源、同摘要、已启用且未隔离的交集。执行时 `plugin/run.rs` 再查当前顶层源，`plugin/sdk.rs` 校验目标控件所属源和设备授权。新增原语必须沿用这条执行路径。非 HTTP(S) 页面没有可用插件，远端 RPC 不能修改归属。

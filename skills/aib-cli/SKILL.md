@@ -31,7 +31,12 @@ aib remember <名字> [--id N] [--note 文字]   记住一个元素怎么找，�
 aib recall [<名字>]              读回来（不带名字就列出这个站点记住的全部）；定位器连续几次都找不到会自动忘掉
 aib forget <名字> | aib forget-site          忘掉一条，或者忘掉这个站点记住的全部
 aib handoff | aib resume         把页面交给用户（登录、验证），之后收回
+aib qr-handoff                   扫码弹窗打开后，返回经本地解码验证的限时查看链接
+aib qr-handoff stop              收回当前会话的扫码链接
 aib screenshot [id] [--grid] [--no-marks]   存成图片，打印路径（需要 AIB_VISION=1）；用 Read 工具看图
+aib screenshot <id> --viewport-only       裁剪当前视口中完整可见的元素，采集期间不滚动
+aib screenshot <id> --image-stdout        本机管道读取 JPEG 字节，不写图片文件
+aib media --kind image --contains <精确标签> --image-stdout   本机管道读取唯一可见的同名 PNG 或 JPEG
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
 aib media [--kind image|video|audio] [--contains 文字]   列出页面的图片、视频、音频（编号、尺寸、alt、地址）
 aib media --save-to <文件夹> [--pick 1,3-5] [--max-mb N]  存成文件。只在用户要文件时才存；--pick 的编号对应相同 --kind/--contains 列出的清单

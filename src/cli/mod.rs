@@ -10,17 +10,20 @@
 
 mod args;
 mod history;
+mod qr_handoff;
 pub mod plugin;
 pub mod remote;
 
 use crate::mcp::Runner;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use args::{DEV_TOOLS, HELP, TOOLS, build, command_help, is_dev_command, parse, uses_target};
 pub use args::is_command;
 /// So the MCP server's own registration (`mcp::register`) can gate a `call` the same way this
 /// background process does: the same tool whitelist and the same development-mode check.
 pub(crate) use args::{DEV_TOOLS as DAEMON_TOOLS, TOOLS as ALL_TOOLS, uses_target as call_uses_target};
 use serde_json::{Value, json};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -136,12 +139,17 @@ pub async fn run(args: Vec<String>) -> Result<()> {
         }
         "daemon" => daemon(&name).await,
         "serve" => remote::serve_cmd(&p).await,
+        "qr-handoff" => qr_handoff::command(&p, &name).await,
         "remote" => remote::remote_cmd(&p).await,
         "evidence" if matches!(p.pos.first().map(String::as_str), Some("list" | "get")) => history::show(&p, &name).await,
         "status" => status().await,
         "stop" => stop(&name, p.on.contains("all")).await,
         _ => {
             let (tool, targs) = build(cmd, &p)?;
+            let image_stdout = p.on.contains("image-stdout");
+            if image_stdout && REMOTE_TARGET.get().is_some() {
+                bail!("--image-stdout requires the local CLI on the browser's computer");
+            }
             // No point starting a browser for a command that needs development mode: the process
             // would start without it.
             if (is_dev_command(cmd) || uses_target(&targs)) && !dev_env() && read_state(&name).is_none() && REMOTE_TARGET.get().is_none() {
@@ -149,11 +157,20 @@ pub async fn run(args: Vec<String>) -> Result<()> {
             }
             let cwd = std::env::current_dir().ok().map(|c| c.to_string_lossy().into_owned());
             let wait = if tool == "steps" { STEPS_WAIT } else { REPLY_WAIT };
-            let reply = request(&name, json!({"op": "call", "name": tool, "args": targs, "cwd": cwd}), true, wait).await?;
+            let mut req = json!({"op": "call", "name": tool, "args": targs, "cwd": cwd});
+            if image_stdout {
+                req["op"] = json!("image_stdout");
+            }
+            let reply = request(&name, req, !image_stdout, wait).await?;
             let text = reply["text"].as_str().unwrap_or("");
             if reply["ok"].as_bool() != Some(true) {
                 eprintln!("{text}");
                 std::process::exit(1);
+            }
+            if image_stdout {
+                let bytes = STANDARD.decode(reply["data"].as_str().context("AIB daemon returned no image bytes")?)?;
+                std::io::stdout().lock().write_all(&bytes)?;
+                return Ok(());
             }
             println!("{text}");
             if let Some(img) = reply["image"].as_str() {
@@ -373,21 +390,35 @@ async fn daemon(name: &str) -> Result<()> {
     let shots = dir.join("shots");
     let idle = Duration::from_secs(std::env::var("AIB_DAEMON_IDLE").ok().and_then(|v| v.parse().ok()).filter(|&s| s > 0).unwrap_or(IDLE_DEFAULT_S));
     let mut runner = Runner::new().await;
+    let mut qr = None;
+    let mut idle_deadline = tokio::time::Instant::now() + idle;
     eprintln!("aib daemon {name}: listening on 127.0.0.1:{port}, closes after {} s without a command", idle.as_secs());
 
     loop {
-        let sock = match tokio::time::timeout(idle, listener.accept()).await {
-            Ok(Ok((s, _))) => s,
-            Ok(Err(_)) => continue,
-            Err(_) => break,
-        };
-        if serve_one(sock, &tok, &mut runner, &shots, name).await {
-            break;
+        tokio::select! {
+            biased;
+            accepted = listener.accept() => {
+                if let Ok((sock, _)) = accepted {
+                    if serve_one(sock, &tok, &mut runner, &shots, name, &mut qr).await {
+                        break;
+                    }
+                    idle_deadline = tokio::time::Instant::now() + idle;
+                }
+            }
+            _ = tokio::time::sleep_until(idle_deadline) => break,
+            _ = qr_handoff::next_poll(&qr) => {
+                if let Some(active) = &mut qr {
+                    if !active.poll(&mut runner).await {
+                        qr = None;
+                    }
+                }
+            }
         }
     }
     // Closing the browser takes a moment: no new command may find this process meanwhile (only
     // our own file goes: a newer process may have taken the name).
     drop(listener);
+    drop(qr);
     forget_state(name, &tok);
     runner.close().await;
     Ok(())
@@ -410,7 +441,7 @@ fn uses_cwd(tool: &str) -> bool {
 }
 
 /// One connection, one request. True when the daemon should stop.
-async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path, name: &str) -> bool {
+async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path, name: &str, qr: &mut Option<qr_handoff::Viewer>) -> bool {
     let (rd, mut wr) = sock.into_split();
     let mut lines = BufReader::new(rd).lines();
     let Ok(Ok(Some(line))) = tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await else { return false };
@@ -423,6 +454,10 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
         return false;
     }
     match req["op"].as_str().unwrap_or("") {
+        "qr_handoff" => {
+            reply(&mut wr, qr_handoff::handle(runner, qr, &req).await).await;
+            false
+        }
         "plugin" | "plugin_catalog" => {
             let response = match runner.selection_plugin(name, &req).await {
                 Ok(result) => json!({"ok":true,"result":result}),
@@ -440,6 +475,15 @@ async fn serve_one(sock: TcpStream, tok: &str, runner: &mut Runner, shots: &Path
             forget_state(name, tok);
             reply(&mut wr, json!({"ok": true, "text": "stopped"})).await;
             true
+        }
+        "image_stdout" => {
+            let result = runner.image_bytes(req["name"].as_str().unwrap_or(""), &req["args"]).await;
+            let response = match result {
+                Ok(bytes) => json!({"ok": true, "data": STANDARD.encode(bytes)}),
+                Err(e) => json!({"ok": false, "text": format!("{e:#}")}),
+            };
+            reply(&mut wr, response).await;
+            false
         }
         "call" => {
             let tool = req["name"].as_str().unwrap_or("");

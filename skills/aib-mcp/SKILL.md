@@ -28,6 +28,8 @@ aib 把网页变成紧凑的文本，每个可操作的元素带编号 `[12 butt
 | `tab` list / switch / close | 新标签页会自动跟随；用它列出、切换、关闭 |
 | `handoff` / `resume` | 把页面交给用户（登录、验证），之后收回 |
 | `screenshot`、`click_at` | 只有设置了 `AIB_VISION=1` 才有；给画布、图表、自绘控件用 |
+
+定期采集同一个可见元素时，可用 `screenshot` 的 `viewport_only: true` 和当前元素 ID，从视口裁剪而不滚动。
 | `remember` name [id] [note] | 记住一个元素怎么找，和/或一句经验笔记，归在当前站点（host）名下；同名再记会覆盖你这次给的那部分，保留另一部分 |
 | `recall` [name] | 读回来：有 name 就把定位器在当前页面上重新解析成元素编号，和笔记一起返回；没有 name 就列出这个站点记住的全部。定位器连续失败几次会自动被忘掉 |
 | `forget` name | 忘掉一条 |

@@ -297,7 +297,11 @@ aib remember <name> [--id N] [--note 文字]   记住一个元素怎么找，和
 aib recall [<name>]             读回来（不带名字就列出这个站点记住的全部）
 aib forget <name> | aib forget-site           删掉一条，或清空这个站点记住的全部
 aib handoff | resume            把页面交给用户（登录、验证），再收回
+aib qr-handoff                  验证当前登录二维码后，输出可自动换码的限时查看链接
 aib screenshot [id] [--grid] [--no-marks]   存成文件并打印路径（需要 AIB_VISION=1）
+aib screenshot <id> --viewport-only       从当前视口裁剪完全可见的元素，采集期间不滚动
+aib screenshot <id> --image-stdout        通过本机 CLI 输出 JPEG 字节，不写图片文件
+aib media --kind image --contains <精确标签> --image-stdout   输出唯一可见的同名 PNG 或 JPEG
 aib click-at <x> <y> [--id N]               按坐标点击（需要 AIB_VISION=1）
 aib media [--kind image|video|audio|track] [--contains 文字] [--limit N]    列出页面的图片、视频、音频（编号、尺寸、时长、alt、地址）
 aib media --save-to <文件夹> [--pick 1,3-5] [--max-mb N]                     把它们存成文件（用户要文件时才存）
@@ -409,3 +413,6 @@ python tests/run_all.py target/release/aib.exe fold_test   # 指定套件
 ## 许可证
 
 尚未选择许可证；在添加之前保留所有权利。
+### 扫码接管
+
+`aib --session NAME qr-handoff` 在当前登录会话中查找并解码二维码，成功后返回限时查看链接。换码时自动显示最新图像，由用户在手机上扫码和确认。跨机访问使用 SSH 本地端口转发，地址仅监听回环接口。运行方法和识别范围见[扫码接管](docs/qr-handoff.md)。

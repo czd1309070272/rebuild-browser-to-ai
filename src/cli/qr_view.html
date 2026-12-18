@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AIB 扫码登录</title>
+<style>
+body{font:16px system-ui;color:#172a39;background:#f1f5f8;padding:24px}
+main{max-width:380px;margin:3vh auto;padding:24px;background:white;border-radius:16px}
+img{display:block;width:min(100%,320px);margin:16px auto;background:white;padding:14px;box-sizing:border-box}
+img[hidden]{display:none}small{color:#415767}
+</style>
+<main>
+  <h1>扫码登录</h1>
+  <small id="site"></small>
+  <p id="state" aria-live="polite">正在读取扫码状态…</p>
+  <img id="qr" alt="当前登录二维码" hidden>
+</main>
+<script src="./viewer.js" defer></script>
+</html>

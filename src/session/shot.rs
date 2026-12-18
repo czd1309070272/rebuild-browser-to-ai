@@ -52,6 +52,36 @@ impl Session {
         shot
     }
 
+    /// Crop a fully visible element from the viewport frame without moving the page.
+    pub async fn screenshot_visible_element(&self, id: u32) -> Option<(Vec<u8>, f64)> {
+        self.check_domain().await.ok()?;
+        const VIEW: &str = "[innerWidth,innerHeight,scrollX,scrollY,location.href,performance.timeOrigin]";
+        let view = self.eval(VIEW).await.ok()?;
+        let (vw, vh) = (view[0].as_f64()?, view[1].as_f64()?);
+        let bid = self.backend(id).ok()?;
+        let area @ [x, y, w, h] = self.live_box(bid).await?;
+        if !area.iter().all(|v| v.is_finite())
+            || x < 0.0 || y < 0.0 || w < 1.0 || h < 1.0 || x + w > vw || y + h > vh
+        {
+            return None;
+        }
+        let (jpeg, _) = self.screenshot().await?;
+        if self.eval(VIEW).await.ok()? != view || self.live_box(bid).await? != area {
+            return None;
+        }
+        let frame = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg).ok()?;
+        let (sx, sy) = (f64::from(frame.width()) / vw, f64::from(frame.height()) / vh);
+        let left = (x * sx).floor() as u32;
+        let top = (y * sy).floor() as u32;
+        let right = (((x + w) * sx).ceil() as u32).min(frame.width());
+        let bottom = (((y + h) * sy).ceil() as u32).min(frame.height());
+        let cropped = frame.crop_imm(left, top, right.checked_sub(left)?, bottom.checked_sub(top)?);
+        let mut result = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut result, 88)
+            .encode_image(&cropped).ok()?;
+        Some((result, w))
+    }
+
     async fn shoot_element(&self, id: u32, grid: bool) -> Option<(Vec<u8>, f64)> {
         use base64::Engine;
         let [x, y, w, h] = self.element_box(id).await?;
